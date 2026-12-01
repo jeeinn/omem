@@ -164,6 +164,9 @@ try {
         query: c.single_query, limit: 20, staleWeight: CONFIG.process.stale_weight,
       });
       ok = assertTopics(`${c.id}/joined`, topTopics(joined), c.single_query_expected_topics, 'single combined query') && ok;
+      if (c.single_query_relaxed) {
+        ok = record(`${c.id}/relaxed`, joined.relaxed === true, `expected relaxed, got ${joined.relaxed}`) && ok;
+      }
       bump(c.kind, record(c.id, ok, 'one or more hops failed (see per-step lines)'));
       continue;
     }

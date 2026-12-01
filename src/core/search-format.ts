@@ -17,6 +17,9 @@ export interface NoHitsContext {
   relaxed?: boolean;
 }
 
+/** 有命中、但没有任何一条含全部词时，CLI 与 MCP 共用这一句。 */
+export const PARTIAL_MATCH_LINE = 'Partial match: no single result contains every word.';
+
 export interface NoHitsOptions {
   /** CLI 额外提示 --all（MCP 用 status 参数表达同一件事）。 */
   cli?: boolean;

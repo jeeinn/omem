@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { OmemIndex } from '../../src/core/index.js';
-import { manualSnippet, searchSessions } from '../../src/core/search.js';
+import { manualSnippet, searchSessions, searchSessionsPage } from '../../src/core/search.js';
 import { makeHome, cleanupHome } from './helpers.js';
 
 let home: string;
@@ -93,5 +93,28 @@ describe('searchSessions LIKE 兜底路径', () => {
     const hits = searchSessions(index, '灰度', 5);
     expect(hits.length).toBeGreaterThanOrEqual(2);
     expect(hits[0].session_key).toBe('claude-code:sess-snip-2');
+  });
+
+  it('默认严格 AND；CLI/MCP 的 relax 才按命中词回退，摘录用真正出现的词', () => {
+    const dir = join(home, 'sessions', 'claude-code');
+    writeFileSync(
+      join(dir, 'sess-knee.md'),
+      [
+        '---', 'agent: claude-code', 'session_id: sess-knee', 'project: local:cafe1234',
+        'started: 2026-10-18T00:00:00.000Z', 'ended: 2026-10-18T00:00:00.000Z',
+        'messages: 1', 'content_hash: knee', '---', '',
+        '## user',
+        '膝盖康复计划先做静蹲。',
+        '',
+      ].join('\n'),
+    );
+    index.catchUp();
+    index.rebuild();
+    expect(searchSessions(index, '健康 膝盖', 5)).toEqual([]);
+    const page = searchSessionsPage(index, '健康 膝盖', 5, { relax: true });
+    expect(page.relaxed).toBe(true);
+    expect(page.hits.map((h) => h.session_key)).toContain('claude-code:sess-knee');
+    const knee = page.hits.find((h) => h.session_key === 'claude-code:sess-knee');
+    expect(knee?.snippet).toContain('膝盖');
   });
 });

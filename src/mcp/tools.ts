@@ -12,9 +12,9 @@ import type { MemoryType } from '../core/entry.js';
 import { parseEntry } from '../core/entry.js';
 import { readEntryFile } from '../core/store.js';
 import { truncate } from '../core/util.js';
-import { searchEntriesPage, searchSessions } from '../core/search.js';
+import { searchEntriesPage, searchSessionsPage } from '../core/search.js';
 import type { SessionHit } from '../core/search.js';
-import { formatNoHits } from '../core/search-format.js';
+import { formatNoHits, PARTIAL_MATCH_LINE } from '../core/search-format.js';
 import { formatStaleness, reconfirm } from '../core/lifecycle.js';
 import { appendLog } from '../core/log.js';
 import { beginWriteJournal, endWriteJournal } from '../core/write-journal.js';
@@ -74,8 +74,8 @@ export function buildTools(env: NodeJS.ProcessEnv = process.env): ToolDef[] {
       description:
         'Search the user\'s own long-term memory (preference / fact / decision / experience). Call BEFORE answering whenever ' +
         'the question touches a past preference, decision, environment setup, command, or pitfall — and whenever unsure whether ' +
-        'the user already told you this. Empty result is a real answer. Multi-hop: search one subquestion at a time (AND-matched).\n\n' +
-        'Words are AND-matched as substrings, so an uncommon word can rule out the whole query. Filters are exact: `topic` ' +
+        'the user already told you this. Empty result is a real answer. Multi-hop: search one subquestion at a time.\n\n' +
+        'A result containing every word ranks first. If none does, partial matches are returned and marked. Filters are exact: `topic` ' +
         'fetches one living document; `domain` / `project` must be copied from a previous hit or PROCESS.md. `detail=true` ' +
         'returns the full body, path, confidence and status; `top_k` is 1-20. `scope=sessions` returns transcript excerpts ' +
         '(the `## user` text only) when the user wants their original wording. `as_of` is a read-only git snapshot ' +
@@ -87,7 +87,7 @@ export function buildTools(env: NodeJS.ProcessEnv = process.env): ToolDef[] {
         properties: {
           query: {
             type: 'string',
-            description: 'Search keywords. Multi-word queries are AND. Words shorter than 3 characters degrade to substring matching. Optional when topic is given.',
+            description: 'Search keywords. Full matches rank first; otherwise partial matches are marked. Optional when topic is given.',
           },
           topic: {
             type: 'string',
@@ -632,8 +632,9 @@ async function toolSearch(
 
   if (scope === 'sessions') {
     if (!query) throw new Error('scope=sessions needs a query (transcripts are searched by text, not by topic)');
-    const hits = searchSessions(ctx.index, query, limit);
-    appendLog(ctx.home, 'mcp.search', { query, hits: hits.length, scope });
+    const page = searchSessionsPage(ctx.index, query, limit, { relax: true });
+    const hits = page.hits;
+    appendLog(ctx.home, 'mcp.search', { query, hits: hits.length, scope, relaxed: page.relaxed });
     if (hits.length === 0) {
       return {
         text: `No transcripts found matching "${query}".`,
@@ -647,6 +648,7 @@ async function toolSearch(
       return absorbed.has(bare);
     };
     const lines = [`Found ${hits.length} transcript(s):`, ''];
+    if (page.relaxed) lines.push(PARTIAL_MATCH_LINE, '');
     for (const hit of hits) {
       const state = isAbsorbed(hit.session_key) ? ' · absorbed' : ' · not yet absorbed';
       lines.push(`- ${hit.session_key}${hit.project_fp ? ` · ${hit.project_fp}` : ''}${state}`);
@@ -666,6 +668,7 @@ async function toolSearch(
         query,
         matched: hits.length,
         showing: hits.length,
+        ...(page.relaxed ? { relaxed: true } : {}),
         hits: hits.map((h: SessionHit) => ({
           session_key: h.session_key,
           path: h.path,
@@ -706,6 +709,7 @@ async function toolSearch(
     topic,
     matched: page.matched,
     showing: page.rows.length,
+    ...(page.relaxed ? { relaxed: true } : {}),
     ...(asOfArg && page.snapshot ? { as_of: asOfArg, snapshot: page.snapshot } : {}),
     hits: page.rows.map((row) => {
       // as_of 行的 path 是 `rev:rel/path`，磁盘上不存在；正文与证据都来自该提交的快照。
@@ -762,6 +766,7 @@ async function toolSearch(
   }
 
   const lines: string[] = [`matched ${page.matched} · showing ${page.rows.length}`, ''];
+  if (page.relaxed) lines.push(PARTIAL_MATCH_LINE, '');
   if (page.snapshot) {
     lines.unshift(`Read-only historical snapshot ${page.snapshot.rev} (committed ${page.snapshot.committedAt}); ${page.snapshot.count} document(s) at that point.`);
     lines.push('');

@@ -35,7 +35,8 @@ export interface SearchPage {
   tokens?: string[];
   /**
    * true 表示严格 AND 没有命中，退回了 OR。
-   * 只在「一个原始 token 被停用词切开」时发生，用户显式空格分隔的查询不会触发。
+   * 两个及以上 token 都会触发，包括调用方用空格分开的词。
+   * 已有全词命中时不会掺进部分结果。
    */
   relaxed?: boolean;
 }
@@ -133,10 +134,9 @@ export function searchEntriesPage(index: OmemIndex, q: SearchQuery): SearchPage 
   }
 
   let ranked = rank(source, q, tokens, staleWeight);
-  // OR 回退的边界：只有系统自己切开的 token（autoSplit）才放宽。
-  // 用户显式用空格写的多词查询保持严格 AND —— 那是有意的「这些词要一起出现」。
+  // 全词命中排他。一个都没有时，空格多词和停用词切开的整句一样按命中词数回退。
   let relaxed = false;
-  if (ranked.length === 0 && parsed.autoSplit && tokens.length > 1) {
+  if (ranked.length === 0 && tokens.length > 1) {
     const any = rank(source, q, tokens, staleWeight, false);
     if (any.length > 0) {
       ranked = any;
@@ -168,6 +168,12 @@ export interface SessionHit {
   absorbed?: boolean;
 }
 
+export interface SessionPage {
+  hits: SessionHit[];
+  /** 严格 AND 落空、按命中词数回退后为 true。默认检索不放宽。 */
+  relaxed?: boolean;
+}
+
 /**
  * 统计 `needle` 在 `hay` 中出现的次数（非重叠，与 `split(needle).length - 1` 等价）。
  *
@@ -188,48 +194,84 @@ function countOccurrences(hay: string, needle: string): number {
 }
 
 /**
- * 只查会话原文，不返回 knowledge 结论。
+ * 只查会话原文，不返回 knowledge 结论。默认严格 AND。
  *
- * 匹配与摘录都只走证据域：assistant 段是最"好读"的那一段，
- * 于是摘录越像人话，越可能是不能当证据的那一段。命中只在 assistant 段时
- * `snippet` 为空串，由渲染层说明「这段不能当证据」。
+ * 印证探测走这里：放宽会把只含半句的会话挤进前几名。
+ * CLI / MCP 用 `searchSessionsPage(..., { relax: true })`。
  */
 export function searchSessions(index: OmemIndex, query: string, limit = 3): SessionHit[] {
+  return searchSessionsPage(index, query, limit).hits;
+}
+
+/**
+ * 会话检索。`relax` 时与结论检索同一条规则：全词命中优先，否则按命中词数回退。
+ * 摘录用这条会话里真正出现的词，不拿查询的第一个词去截一段对不上的原文。
+ */
+export function searchSessionsPage(
+  index: OmemIndex,
+  query: string,
+  limit = 3,
+  opts?: { relax?: boolean },
+): SessionPage {
   const q = query.trim();
-  if (!q) return [];
+  if (!q) return { hits: [] };
   const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const scored: { hit: SessionHit; hits: number }[] = [];
-  for (const { rec, lowerUserText } of index.sessionSlots()) {
-    let all = true;
-    let best = 0;
-    for (const t of tokens) {
-      if (!lowerUserText.includes(t)) {
-        all = false;
-        break;
+  const collect = (matchAll: boolean): { hit: SessionHit; tokenHits: number; occurrences: number }[] => {
+    const scored: { hit: SessionHit; tokenHits: number; occurrences: number }[] = [];
+    for (const { rec, lowerUserText } of index.sessionSlots()) {
+      let tokenHits = 0;
+      let occurrences = 0;
+      let all = true;
+      let needle = '';
+      for (const t of tokens) {
+        const n = countOccurrences(lowerUserText, t);
+        if (n > 0) {
+          tokenHits++;
+          occurrences += n;
+          if (!needle) needle = t;
+        } else if (matchAll) {
+          all = false;
+          break;
+        }
       }
-      best += countOccurrences(lowerUserText, t);
+      if (matchAll && !all) continue;
+      if (!matchAll && tokenHits === 0) continue;
+      scored.push({
+        tokenHits,
+        occurrences,
+        hit: {
+          session_key: rec.session_id,
+          path: rec.path,
+          project_fp: rec.project_fp,
+          last_ts: rec.last_ts,
+          snippet: evidenceSnippet(rec.path, needle),
+        },
+      });
     }
-    if (!all) continue;
-    scored.push({
-      hits: best,
-      hit: {
-        session_key: rec.session_id,
-        path: rec.path,
-        project_fp: rec.project_fp,
-        last_ts: rec.last_ts,
-        snippet: evidenceSnippet(rec.path, q),
-      },
-    });
+    // 词数相同才比出现次数，单 token 查询的旧排序因此不变。
+    scored.sort((a, b) => b.tokenHits - a.tokenHits || b.occurrences - a.occurrences);
+    return scored;
+  };
+
+  let scored = collect(true);
+  let relaxed = false;
+  if (scored.length === 0 && opts?.relax && tokens.length > 1) {
+    const any = collect(false);
+    if (any.length > 0) {
+      scored = any;
+      relaxed = true;
+    }
   }
-  scored.sort((a, b) => b.hits - a.hits);
-  return scored.slice(0, limit).map((s) => s.hit);
+  return {
+    hits: scored.slice(0, limit).map((s) => s.hit),
+    ...(relaxed ? { relaxed } : {}),
+  };
 }
 
 /** 在 `## user`（剥净元数据）上取命中窗口；读不到文件或只在 assistant 段命中时返回空串。 */
-function evidenceSnippet(path: string, query: string): string {
+function evidenceSnippet(path: string, needle: string): string {
   const stored = readStoredSession(path);
   if (!stored) return '';
-  const needle = query.split(/\s+/)[0] ?? query;
   return manualSnippet(evidenceUserText(stored.body), needle);
 }
 

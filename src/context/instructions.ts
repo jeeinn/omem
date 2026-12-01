@@ -14,9 +14,9 @@ export const RULE_EVIDENCE =
 export const RULE_CONFIDENCE =
   '`confidence` is the only trust number: 0.35 ungrounded, 0.55 anchored to a quoted `## user` line, up to 0.80 with independent corroboration; 0.90 is reserved for a human review (`omem review --confirm`, or the opt-in `memory_feedback` tool) — never write 0.90 yourself';
 
-/** 多跳检索：评测 tests/eval/search-capability.json 的 mh-* 用例量化了「拆开命中、合起来零命中」。 */
+/** 多跳检索：先逐个子问题查。拼起来的查询没有全词命中时是部分匹配。 */
 export const RULE_MULTIHOP =
-  'For multi-hop questions, search one subquestion at a time and feed each hit into the next query — keywords are AND-matched, so one combined query returns nothing. For past values, use `as_of` on the same query.';
+  'For multi-hop questions, search one subquestion at a time. Keywords are AND-matched on a full hit; otherwise a combined query is partial. For past values, use `as_of`.';
 
 /**
  * MCP `initialize.instructions` 正文。

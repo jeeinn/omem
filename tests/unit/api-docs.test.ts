@@ -11,7 +11,7 @@ import { extractWithApi, parseLooseJson, type ApiRuntimeConfig } from '../../src
 import { scoreApiDoc, scoreEvidence, evidenceIn, SCORE_API_CAP } from '../../src/process/score.js';
 import { serializeEntry, parseEntry, newFrontmatter } from '../../src/core/entry.js';
 import { listEntries } from '../../src/core/store.js';
-import { searchEntries } from '../../src/core/search.js';
+import { searchEntriesPage } from '../../src/core/search.js';
 import { tailLog } from '../../src/core/log.js';
 import { main } from '../../src/cli.js';
 import { makeHome, cleanupHome, isolateAllCollectors } from './helpers.js';
@@ -314,8 +314,11 @@ describe('pipeline: 活文档提交（§7.3/§7.4 + O1）', () => {
     expect(actives[0].path).toBe(first.path);
     expect(actives[0].entry.body).toContain('version 2');
     expect(actives[0].entry.body).not.toContain('version 1');
-    const hits = searchEntries(index, { query: 'conclusion version 1', limit: 10, staleWeight: 0.5 });
-    expect(hits.filter((h) => h.topic === first.entry.fm.topic)).toHaveLength(0);
+    // 旧正文已不在；「conclusion」「version」仍在，所以只能是标明 relaxed 的部分匹配。
+    const page = searchEntriesPage(index, { query: 'conclusion version 1', limit: 10, staleWeight: 0.5 });
+    const hit = page.rows.find((h) => h.topic === first.entry.fm.topic);
+    expect(hit).toBeDefined();
+    expect(page.relaxed).toBe(true);
   });
 
   it('V28: slug variant (case/space) reuses the existing topic, no new doc', async () => {
