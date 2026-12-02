@@ -402,6 +402,7 @@ export function buildProcessGuide(
   home: string,
   index: OmemIndex,
   config?: OmemConfig,
+  opts: { recordDegradation?: boolean } = {},
 ): { text: string; counts: { topics: number; unassigned: number; sessions: number; shownSessions: number } } {
   const [topics, remaining, unassigned, counts] = pendingTopics(home, index, config);
   const text = renderGuide(topics, remaining, unassigned, collectExistingTopics(home), {
@@ -410,7 +411,8 @@ export function buildProcessGuide(
   }, {
     // 降级必须留痕，但只记「级别变了」：清单长期顶在预算上时，逐轮一条会把日志变成
     // 心跳，真正需要看见的那一次反而被淹掉（见 process/degrade-log.ts）。
-    onRendered: (info) => noteDegradation(home, info),
+    // dry-run 不落任何状态：否则「预演」会顺手把下一次真实运行的日志压掉。
+    onRendered: opts.recordDegradation === false ? undefined : (info) => noteDegradation(home, info),
   });
   return { text, counts };
 }

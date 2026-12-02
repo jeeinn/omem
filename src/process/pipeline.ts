@@ -564,7 +564,7 @@ function ingest(
 
 function publishGuide(home: string, index: OmemIndex, config: OmemConfig, dryRun: boolean, report: RunReport, silent = false): void {
   // 渲染逻辑与 `refreshViews` 共用 `buildProcessGuide`，只有「计数要回报给 report」是这里多出来的。
-  const { text, counts } = buildProcessGuide(home, index, config);
+  const { text, counts } = buildProcessGuide(home, index, config, { recordDegradation: !dryRun });
   report.waitingTopics = counts.topics;
   report.waitingUnassigned = counts.unassigned;
   report.waitingSessions = counts.sessions;
