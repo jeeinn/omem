@@ -188,6 +188,8 @@ export async function runApiProcess(
   let stop: BackendUnavailableError | undefined;
 
   const mark = (done: number): void => opts.onProgress?.('Processing', done, total);
+  // 一批只扫一次磁盘。本批新写成的 topic 追加进这份列表，后面的会话看得见。
+  const topics = loadActiveTopics(home);
 
   let fatal: unknown;
   try {
@@ -197,9 +199,16 @@ export async function runApiProcess(
     try {
       const body = readStoredSession(item.path)?.body ?? '';
       // §7.2 注入既有活文档：按会话的 project_fp 取该项目的 active 活文档（无 project 的会话为空）
-      const existingDocs = projectDocs(home, item.project_fp);
+      const view = catalogView(topics, item.project_fp);
       const { docs, notes } = await extractWithApi(
-        { body, projectFp: item.project_fp, sessionId: item.sessionId, existingDocs },
+        {
+          body,
+          projectFp: item.project_fp,
+          sessionId: item.sessionId,
+          existingDocs: view.existingDocs,
+          topicCatalog: view.topicCatalog,
+          topicCatalogHidden: view.hidden,
+        },
         cfg,
         resolved.model,
       );
@@ -207,10 +216,11 @@ export async function runApiProcess(
       for (const n of notes) apiLog({ status: 'response_note', session: item.key, note: n });
       report.candidates += docs.length;
       for (const d of docs) {
-        commitDoc(home, config, index, item, d, report, (note) => {
+        const written = commitDoc(home, config, index, item, d, report, (note) => {
           dupTopics++;
           apiLog({ status: 'possible-duplicate-topic', session: item.key, note });
         });
+        if (written) rememberTopic(topics, written, d.domain, isUnassigned(item.project_fp) ? undefined : item.project_fp, d.content);
       }
       // 规则 5 写序：先文件后索引
       const okState = formatApiState({ status: 'ok', prompt: API_PROMPT_VERSION, hash: item.content_hash, count: 0 });
@@ -345,12 +355,60 @@ function isUnassigned(projectFp: string | undefined): boolean {
   return !projectFp || projectFp === 'unknown';
 }
 
-/** §7.2 注入源：该项目的 active 活文档（topic + 全文）。无 project 的会话为空——不做增量合并。 */
-function projectDocs(home: string, projectFp: string | undefined): { topic: string; content: string }[] {
-  if (isUnassigned(projectFp)) return [];
-  return listEntries(home)
-    .filter((l) => l.entry.fm.status === 'active' && l.entry.fm.topic && l.entry.fm.project === projectFp)
-    .map((l) => ({ topic: l.entry.fm.topic as string, content: l.entry.body }));
+interface TopicSnapshot {
+  topic: string;
+  domain: string;
+  project?: string;
+  content: string;
+}
+
+/** 一批加工共用的 active 词表。同 topic 只留第一次见到的。 */
+function loadActiveTopics(home: string): TopicSnapshot[] {
+  const seen = new Set<string>();
+  const out: TopicSnapshot[] = [];
+  for (const loc of listEntries(home)) {
+    const topic = loc.entry.fm.topic;
+    if (loc.entry.fm.status !== 'active' || !topic || seen.has(topic)) continue;
+    seen.add(topic);
+    out.push({
+      topic,
+      domain: loc.entry.fm.domain,
+      project: loc.entry.fm.project,
+      content: loc.entry.body,
+    });
+  }
+  return out;
+}
+
+function rememberTopic(
+  topics: TopicSnapshot[],
+  topic: string,
+  domain: string,
+  project: string | undefined,
+  content: string,
+): void {
+  if (topics.some((t) => t.topic === topic)) return;
+  topics.push({ topic, domain, project, content });
+}
+
+const CATALOG_CAP = 80;
+
+/** 本项目给全文；其他项目只给名字，并且不包含已经附了全文的 slug。无指纹的会话两样都不给。 */
+function catalogView(topics: TopicSnapshot[], projectFp: string | undefined): {
+  existingDocs: { topic: string; content: string }[];
+  topicCatalog: { topic: string; domain: string; project?: string }[];
+  hidden: number;
+} {
+  if (isUnassigned(projectFp)) return { existingDocs: [], topicCatalog: [], hidden: 0 };
+  const existingDocs = topics
+    .filter((t) => t.project === projectFp)
+    .map((t) => ({ topic: t.topic, content: t.content }));
+  const others = topics.filter((t) => t.project !== projectFp);
+  return {
+    existingDocs,
+    topicCatalog: others.slice(0, CATALOG_CAP).map((t) => ({ topic: t.topic, domain: t.domain, project: t.project })),
+    hidden: Math.max(0, others.length - CATALOG_CAP),
+  };
 }
 
 // 近似主题与跨主题合并的判定已收进 core/commit.ts（所有写入路径共用），
@@ -375,8 +433,16 @@ function commitDoc(
   const topic = normalizeTopic(doc.topic);
   if (!topic) return null;
   const unassigned = isUnassigned(item.project_fp);
-  if (unassigned && index.findActiveByTopic(topic)) {
+  const existing = index.findActiveByTopic(topic);
+  if (unassigned && existing) {
     warnDup(`unassigned session ${item.sessionId}: topic ${topic} already exists; skipped (unassigned sessions only create new topics)`);
+    return null;
+  }
+  // 词表里能看见别的项目的名字，但看不见正文。复用那个 slug 会整篇覆盖并搬走 project。
+  if (existing?.project && !unassigned && existing.project !== item.project_fp) {
+    warnDup(
+      `topic ${topic} belongs to project ${existing.project}; session ${item.sessionId} is ${item.project_fp}; not overwritten`,
+    );
     return null;
   }
   const scored = scoreApiDoc(home, { sessionId: item.sessionId, evidence: doc.evidence, content: doc.content }, index);

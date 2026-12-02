@@ -269,6 +269,27 @@ describe('extractWithApi: 响应校验（V31）', () => {
     expect(sent.messages[1].content).toContain('the full old living document');
   });
 
+  it('topic catalog is names and domains only', async () => {
+    const stub = await startStub(() => docReply([]));
+    const c = { ...cfg(), base: stub.base };
+    await extractWithApi({
+      body: 'session body',
+      projectFp: 'proj-x',
+      sessionId: 's',
+      existingDocs: [],
+      topicCatalog: [
+        { topic: 'php', domain: 'coding', project: 'other-proj' },
+        { topic: 'rust', domain: 'coding', project: 'other-proj' },
+      ],
+    }, c, 'm');
+    const sent = JSON.parse(stub.requests[0].body);
+    const content = sent.messages[1].content as string;
+    expect(content).toContain('- php (coding, other-proj)');
+    expect(content).toContain('- rust (coding, other-proj)');
+    expect(content).toContain('do not reuse these slugs');
+    expect(sent.messages[0].content).toContain('different programming language');
+  });
+
   it('no project → no existing docs section in request (O1 boundary)', async () => {
     const stub = await startStub(() => docReply([]));
     const c = { ...cfg(), base: stub.base };
@@ -390,6 +411,7 @@ describe('pipeline: 活文档提交（§7.3/§7.4 + O1）', () => {
     // 未分配会话的请求里没有既有文档（不做增量合并）
     const unassignedReq = JSON.parse(stub.requests[1].body);
     expect(unassignedReq.messages[1].content).not.toContain('Existing living documents');
+    expect(unassignedReq.messages[1].content).not.toContain('Topics in other projects');
     // 撞上既有 topic → 跳过且告警，原文档不被覆盖
     const docs = activeEntry(['existing-topic']);
     expect(docs).toHaveLength(1);
@@ -399,6 +421,29 @@ describe('pipeline: 活文档提交（§7.3/§7.4 + O1）', () => {
     expect(dup).toHaveLength(1);
     expect(String(dup[0].note)).toContain('already exists');
     expect(String(dup[0].note)).toContain('skipped');
+  });
+
+  it('a slug owned by another project is not overwritten', async () => {
+    seedSession('s1', '## user\nfirst session about the release\n\n## assistant\nok', '2026-10-19T10:05:00.000Z', 'proj-a');
+    seedSession('s2', '## user\nsecond session about the release\n\n## assistant\nok', '2026-10-20T10:05:00.000Z', 'proj-b');
+    index.catchUp();
+    const stub = await startStub((i) => docReply([
+      i === 0
+        ? { topic: 'php', content: 'PHP notes stay here', type: 'fact', domain: 'coding', evidence: ['session about the release here'], tags: [] }
+        : { topic: 'php', content: 'blind replacement from another project', type: 'fact', domain: 'coding', evidence: ['second session about the release'], tags: [] },
+    ]));
+    await runPipelineAsync(home, cfgFor(stub.base), index, { sessionId: 's1' });
+    const second = await runPipelineAsync(home, cfgFor(stub.base), index, { sessionId: 's2' });
+    const docs = activeEntry(['php']);
+    expect(docs).toHaveLength(1);
+    expect(docs[0].entry.body).toContain('PHP notes stay here');
+    expect(docs[0].entry.fm.project).toBe('proj-a');
+    expect(second.duplicateTopics).toBe(1);
+    const dup = dupTopicEvents(home);
+    expect(String(dup[0].note)).toContain('not overwritten');
+    const otherReq = JSON.parse(stub.requests[1].body);
+    expect(otherReq.messages[1].content).toContain('- php (coding, proj-a)');
+    expect(otherReq.messages[1].content).toContain('do not reuse these slugs');
   });
 
   it('omem review --confirm raises an API doc to 0.9 + confirmations=1 (V19)', async () => {

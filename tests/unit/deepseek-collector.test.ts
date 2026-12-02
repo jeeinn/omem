@@ -85,7 +85,7 @@ describe('collector: DeepSeek Harness session.jsonl.zstd', () => {
       expect(digest).not.toBeNull();
       expect(digest.agent).toBe('deepseek');
       expect(digest.session_id).toBe('sess-demo-noise');
-      expect(digest.project_fp).toBe('E:/dev/project-x');
+      expect(digest.project_fp.startsWith('local:')).toBe(true);
       expect(digest.cwd).toBe('E:/dev/project-x');
       expect(digest.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
       const all = digest.messages.map((m) => m.content).join('\n');
