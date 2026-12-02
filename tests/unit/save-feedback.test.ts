@@ -8,6 +8,7 @@ import type { ToolCtx } from '../../src/mcp/tools.js';
 import { writeSessionFile } from '../../src/collect/session-store.js';
 import { readEntryFile } from '../../src/core/store.js';
 import { tailLog } from '../../src/core/log.js';
+import { commitEntry } from '../../src/core/commit.js';
 import { makeHome, cleanupHome } from './helpers.js';
 
 const QUOTE = '服务注册失败时要回到开通流程重新走一遍';
@@ -50,44 +51,28 @@ afterEach(() => {
   cleanupHome(home);
 });
 
-describe('save_memory: 锚定结果必须出现在响应里', () => {
-  it('锚定成功时报出命中了几条、命中在哪个会话', async () => {
+describe('save_memory: 不吸收会话', () => {
+  it('带 session_id 和 evidence 仍然写成 0.9，并且不落会话引用', async () => {
     const r = await handleTool('save_memory', {
       content: '注册失败要回开通流程', session_id: 'probe-0001', evidence: [QUOTE], topic: 'reg-flow',
     }, ctx);
     const text = textOf(r);
-    expect(text).toContain('Grounded 1/1');
-    expect(text).toContain('probe-0001');
-    expect((r.structuredContent as any).anchors).toEqual({ total: 1, matched: 1 });
+    expect(text).toContain('confidence 0.9');
+    expect(text).toContain('does not absorb sessions');
+    expect((r.structuredContent as any).confidence).toBe(0.9);
+    const saved = readEntryFile(index.pathByTopic('reg-flow')!);
+    expect(saved?.fm.session_id).toBeUndefined();
+    expect(saved?.fm.evidence).toEqual([]);
   });
 
-  it('带 collector 前缀的 session_id 不再静默降档', async () => {
-    const r = await handleTool('save_memory', {
-      content: '带前缀的会话引用', session_id: 'claude-code:probe-0001', evidence: [QUOTE], topic: 'prefix-case',
-    }, ctx);
-    expect(textOf(r)).toContain('Grounded 1/1');
-    expect((r.structuredContent as any).confidence).toBe(0.55);
-    expect((r.structuredContent as any).session_found).toBe(true);
-  });
-
-  it('会话不存在时明确说出来，而不是只降分', async () => {
-    const r = await handleTool('save_memory', {
-      content: '引用了不存在的会话', session_id: 'probe-9999', evidence: [QUOTE], topic: 'ghost-case',
-    }, ctx);
-    const text = textOf(r);
-    expect(text).toContain('is not in the collected set');
-    expect((r.structuredContent as any).session_found).toBe(false);
-  });
-
-  it('逗号拼接的 session_id 被拆成主会话 + source_sessions', async () => {
+  it('逗号拼接的 session_id 被忽略，不拆进 source_sessions', async () => {
     const r = await handleTool('save_memory', {
       content: '多会话吸收', session_id: 'probe-0001, probe-0002', evidence: [QUOTE], topic: 'multi-absorb',
     }, ctx);
-    expect(textOf(r)).toContain('used the first as the primary session');
-    const id = (r.structuredContent as any).topic as string;
-    const saved = readEntryFile(index.pathByTopic(id)!);
-    expect(saved?.fm.session_id).toBe('probe-0001');
-    expect(saved?.fm.source_sessions).toContain('probe-0002');
+    expect(textOf(r)).toContain('does not absorb sessions');
+    const saved = readEntryFile(index.pathByTopic('multi-absorb')!);
+    expect(saved?.fm.session_id).toBeUndefined();
+    expect(saved?.fm.source_sessions).toEqual([]);
   });
 });
 
@@ -128,7 +113,7 @@ describe('save_memory: 拒绝与去重的文案要能执行', () => {
     const text = textOf(r);
     expect(text).toContain('Ignored unknown argument(s)');
     expect(text).toContain('session_ids');
-    expect(text).toContain('source_sessions');
+    expect(text).toContain('does not absorb sessions');
   });
 
   it('非法 type 提示回落，不静默存成 fact', async () => {
@@ -175,8 +160,8 @@ describe('save_memory: dry_run 的「不落盘」承诺', () => {
   });
 });
 
-describe('save_memory: 锚定归因进审计日志', () => {
-  it('commit 事件带 confidence / session_found / anchors', async () => {
+describe('save_memory: 审计日志记的是显式写入', () => {
+  it('commit 事件的 confidence 是 0.9，不带会话锚定', async () => {
     await handleTool('save_memory', {
       content: '审计归因的正文 lambda', session_id: 'probe-0001', evidence: [QUOTE], topic: 'audit-case',
     }, ctx);
@@ -184,21 +169,9 @@ describe('save_memory: 锚定归因进审计日志', () => {
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .find((e) => e.event === 'commit' && e.status === 'written');
     expect(ev).toBeTruthy();
-    expect(ev!.confidence).toBe(0.55);
-    expect(ev!.session_found).toBe(true);
-    expect(ev!.anchors).toEqual({ total: 1, matched: 1 });
-  });
-
-  it('锚不上时日志与响应给出同一个结论', async () => {
-    const r = await handleTool('save_memory', {
-      content: '锚不上的正文 mu', session_id: 'probe-0001', evidence: ['这段引号里的话根本没在会话里出现过'], topic: 'audit-miss',
-    }, ctx);
-    expect(textOf(r)).toContain('Evidence did not match');
-    const ev = tailLog(home, 30)
-      .map((l) => JSON.parse(l) as Record<string, unknown>)
-      .find((e) => e.event === 'commit' && e.status === 'written');
-    expect(ev!.anchors).toEqual({ total: 1, matched: 0 });
-    expect((ev!.tags as string[])).toContain('ungrounded');
+    expect(ev!.confidence).toBe(0.9);
+    expect(ev!.session_found).toBeUndefined();
+    expect(ev!.anchors).toBeUndefined();
   });
 });
 
@@ -229,5 +202,75 @@ describe('save_memory: 去重漂移的口径与误伤', () => {
     const r = await handleTool('save_memory', { content: '预演去重的正文 pi', topic: 'preview-topic', dry_run: true }, ctx);
     expect(textOf(r)).toContain('Metadata that would be lost to content dedup');
     expect(textOf(r)).toContain('preview-topic');
+  });
+});
+
+// 端到端护栏（0355873）：回执里说的必须和磁盘上的一致。
+// save_memory 新语义下不收 evidence、固定 0.9，不再触发 rescore；rescore 的四个边界
+// 由 tests/unit/dedup-rescore.test.ts 直调 commitEntry pin 住。这里保留 MCP 回执这一层
+// 的「说写没写、报几分」契约——它只能经 handleTool 走到，直调 core 函数测不到。
+describe('save_memory: 回执与落盘一致（端到端）', () => {
+  it('首次写入：回执的 topic / status / confidence 与落盘正文一致', async () => {
+    const r = await handleTool('save_memory', {
+      content: '端到端回执正文 alpha', topic: 'receipt-first',
+    }, ctx);
+    const sc = r.structuredContent as any;
+    expect(textOf(r)).toContain('Saved (topic: receipt-first');
+    expect(textOf(r)).toContain('confidence 0.9');
+    expect(sc.status).toBe('written');
+    expect(sc.confidence).toBe(0.9);
+    expect(sc.path).toBeTruthy();
+    const saved = readEntryFile(index.pathByTopic('receipt-first')!);
+    expect(saved?.fm.confidence).toBe(0.9);
+    expect(saved?.body).toContain('端到端回执正文 alpha');
+  });
+
+  it('dedup 重发：回执说没写，磁盘正文与分数都不变', async () => {
+    await handleTool('save_memory', {
+      content: '端到端回执正文 beta', topic: 'receipt-dedup',
+    }, ctx);
+    const before = readEntryFile(index.pathByTopic('receipt-dedup')!);
+    const r = await handleTool('save_memory', {
+      content: '端到端回执正文 beta', topic: 'receipt-dedup',
+    }, ctx);
+    const text = textOf(r);
+    expect(text).toContain('nothing was written again');
+    expect(text).not.toContain('rescored');
+    expect((r.structuredContent as any).status).toBe('deduped');
+    const after = readEntryFile(index.pathByTopic('receipt-dedup')!);
+    expect(after?.body).toBe(before?.body);
+    expect(after?.fm.confidence).toBe(before?.fm.confidence);
+  });
+
+  it('dedup 命中磁盘上的低分条目：回执报磁盘分，不报本次假设的 0.9', async () => {
+    // 模拟 omem process 留下的 0.35 条目。save_memory 不带 evidence，
+    // 因此这里不会触发 rescore，只走普通 dedup——回执必须说实话。
+    commitEntry(home, defaultConfig(), index, {
+      content: '历史低分正文 gamma',
+      topic: 'receipt-low-score',
+      type: 'fact',
+      source: 'agent',
+      confidence: 0.35,
+    }, { dryRun: false, refreshIndex: false, refreshGuide: false });
+    expect(readEntryFile(index.pathByTopic('receipt-low-score')!)?.fm.confidence).toBe(0.35);
+
+    const r = await handleTool('save_memory', {
+      content: '历史低分正文 gamma', topic: 'receipt-low-score',
+    }, ctx);
+    expect((r.structuredContent as any).status).toBe('deduped');
+    expect((r.structuredContent as any).confidence).toBe(0.35);
+    expect(textOf(r)).not.toContain('rescored');
+    expect(readEntryFile(index.pathByTopic('receipt-low-score')!)?.fm.confidence).toBe(0.35);
+  });
+
+  it('覆盖写入：回执说 Updated，落盘换成新正文', async () => {
+    await handleTool('save_memory', { content: '端到端回执正文 v1', topic: 'receipt-update' }, ctx);
+    const r = await handleTool('save_memory', { content: '端到端回执正文 v2', topic: 'receipt-update' }, ctx);
+    expect(textOf(r)).toContain('Updated (topic: receipt-update');
+    expect((r.structuredContent as any).updated).toBe(true);
+    const saved = readEntryFile(index.pathByTopic('receipt-update')!);
+    expect(saved?.body).toContain('v2');
+    expect(saved?.body).not.toContain('v1');
+    expect(saved?.fm.confidence).toBe(0.9);
   });
 });

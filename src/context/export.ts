@@ -29,11 +29,11 @@ export function instructionsFor(home: string): string {
     '',
     `**Retrieve:** ${RULE_MULTIHOP}`,
     '',
-    `**Write:** when this session produces a stable preference, decision, configuration, or lesson, call MCP \`save_memory\` with a \`topic\`. One living document per topic — writing to an existing topic overwrites that document (git keeps the previous version). To absorb new transcripts, read \`${guide}\` (groups by project fingerprint plus sessions not yet in the document; a group is not a topic name — pass your own \`topic\`), and pass \`session_id\` as the bare id shown there.`,
+    `**Write:** an explicit "remember this" in the current chat calls MCP \`save_memory\` with \`topic\` and \`content\` only — the same write as \`omem add\` (confidence 0.9). Do not pass session_id or evidence. One living document per topic; writing an existing topic overwrites it (git keeps the previous version).`,
     '',
-    `**Ground:** ${RULE_EVIDENCE}.`,
+    `**Distill:** past sessions listed in \`${guide}\` become living documents only via \`omem process\` after \`omem sync\`. Do not absorb that list with save_memory. ${RULE_EVIDENCE}.`,
     '',
-    `**Trust:** do not save the chat that organizes PROCESS.md as a new topic. Never raise confidence on your own; ${RULE_CONFIDENCE}.`,
+    `**Trust:** ${RULE_CONFIDENCE}.`,
     INSTRUCTIONS_END,
   ].join('\n');
 }

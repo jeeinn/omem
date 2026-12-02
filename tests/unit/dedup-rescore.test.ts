@@ -1,8 +1,7 @@
 // 去重命中时的补分（2026-11-02 裁定）。
 //
-// 场景来源：`save_memory` 经常在会话被 `omem sync` 收进来**之前**执行，这时引文锚不上，
-// 只能落 0.35 `ungrounded`。正文没变，分数却过时了；而补采之后重发同样的正文会被
-// body_hash 去重挡回来，`omem verify` 又只报告不改写——那条记忆永远停在 0.35。
+// 场景来源：`omem process` 在会话尚未入库时写过一条 0.35，补采之后同正文再写会被
+// body_hash 去重挡回来。补分只改 frontmatter。`save_memory` 不再走这条路（它固定 0.9、不收证据）。
 //
 // 这个文件钉住那条口子，以及它四个边界（每一条都是防「自己给自己涨分」）：
 //   ① topic 必须相同  ② 必须带 evidence  ③ 只升不降  ④ 人工过目过的不碰。
@@ -14,11 +13,11 @@ import { OmemIndex } from '../../src/core/index.js';
 import { defaultConfig } from '../../src/core/config.js';
 import { findByTopic } from '../../src/core/store.js';
 import { parseEntry } from '../../src/core/entry.js';
+import { autoCommit, commitEntry, rescoreNotice } from '../../src/core/commit.js';
+import { beginWriteJournal, endWriteJournal } from '../../src/core/write-journal.js';
 import { reconfirm } from '../../src/core/lifecycle.js';
-import { verifyConfidence } from '../../src/process/score.js';
+import { scoreEvidence, verifyConfidence } from '../../src/process/score.js';
 import { writeSessionFile } from '../../src/collect/session-store.js';
-import { handleTool } from '../../src/mcp/tools.js';
-import type { ToolCtx } from '../../src/mcp/tools.js';
 import { makeHome, cleanupHome } from './helpers.js';
 
 const QUOTE = '年终奖打算全部投指数基金，不买单只股票';
@@ -28,7 +27,6 @@ const SESSION = 'finance-session-0001';
 
 let home: string;
 let index: OmemIndex;
-let ctx: ToolCtx;
 
 /** 写一份合成的会话文件（等价于 `omem sync` 把这次对话收进来）。 */
 function addSession(quote = QUOTE, sessionId = SESSION): void {
@@ -54,17 +52,56 @@ function addSession(quote = QUOTE, sessionId = SESSION): void {
   index.catchUp();
 }
 
-async function save(args: Record<string, any>) {
-  const r = await handleTool('save_memory', args, ctx);
+function save(args: Record<string, any>) {
+  const evidence = args.evidence as string[] | undefined;
+  const scored = scoreEvidence(home, {
+    content: args.content,
+    sessionId: args.session_id,
+    evidence,
+  }, index);
+  const dryRun = Boolean(args.dry_run);
+  if (!dryRun) beginWriteJournal();
+  const result = commitEntry(home, defaultConfig(), index, {
+    content: args.content,
+    topic: args.topic,
+    type: args.type ?? 'fact',
+    session_id: args.session_id,
+    evidence,
+    source: 'agent',
+    confidence: scored.confidence,
+    tags: scored.tags,
+    overCap: 'reject',
+  }, { dryRun });
+  let vcs: { status: string } | undefined;
+  if (!dryRun) {
+    const touched = endWriteJournal();
+    const wrote = result.status === 'written' || (result.rescored?.applied ?? false);
+    if (wrote) vcs = autoCommit(home, defaultConfig(), `test ${args.topic}`, touched);
+  }
+  const text = result.rescored
+    ? `${rescoreNotice(result.rescored)} the body was not written again`
+    : result.status === 'deduped'
+      ? 'nothing was written again'
+      : '';
+  const confidence = result.status === 'deduped' && !result.rescored
+    ? (result.existing?.confidence ?? scored.confidence)
+    : (result.rescored?.to ?? scored.confidence);
   return {
-    text: r.content.map((c) => c.text).join('\n'),
-    sc: r.structuredContent as Record<string, any>,
+    text,
+    sc: {
+      status: result.status,
+      confidence,
+      rescored: result.rescored,
+      session_found: scored.sessionFound,
+      topic: result.topic,
+      vcs,
+    },
   };
 }
 
 /** 先落一条「会话还没收录」的 0.35，再把会话补进来。 */
-async function writeThenCollect(): Promise<void> {
-  const first = await save({ content: CONTENT, topic: TOPIC, type: 'decision', session_id: SESSION, evidence: [QUOTE] });
+function writeThenCollect(): void {
+  const first = save({ content: CONTENT, topic: TOPIC, type: 'decision', session_id: SESSION, evidence: [QUOTE] });
   expect(first.sc.status).toBe('written');
   expect(first.sc.confidence).toBe(0.35);
   expect(first.sc.session_found).toBe(false);
@@ -78,7 +115,6 @@ function stored() {
 beforeEach(() => {
   home = makeHome();
   index = new OmemIndex(home);
-  ctx = { home, config: defaultConfig(), index };
 });
 afterEach(() => {
   index.close();

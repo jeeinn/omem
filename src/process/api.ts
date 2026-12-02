@@ -15,8 +15,8 @@ Rules:
 - At most 5 items; one topic per item; each topic appears at most once in the array.
 - If existing living documents are provided and the session belongs to one of their topics, output the UPDATED full document for that topic (merge the new evidence, keep conclusions only) and reuse its topic slug exactly as given.
 - Create a new topic slug only when the session is truly about a new subject; prefer the provided slugs.
-- Store conclusions and discard process; do not fabricate.
-- evidence strings must be copied verbatim from user messages; do not paraphrase.`;
+- Store conclusions and discard process; do not fabricate. A conclusion may come from the assistant reply when the user did not restate it.
+- evidence strings must be copied verbatim from user messages; do not paraphrase. If you cannot quote the user, output the conclusion with an empty evidence array.`;
 
 /** 活文档抽取产物（§7.2 契约；置信度不由模型给出，由证据锚定决定）。 */
 export interface DocItem {
