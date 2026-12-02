@@ -8,12 +8,12 @@
 
 | 阶段 | 议题 | 状态 | 验证 |
 | --- | --- | --- | --- |
-| M1 | S1 幂等化 | **已完成**（分支 `feat/derived-view-idempotency`） | 全量 93 文件 / 900 例通过；`eval:search` 8/8、`eval:capability` PASS、`eval:quotes` PASS；`lifecycle.test.ts` 12/12（空转不写盘、mtime 不变、写台账为空、绝对日期）；`api-docs.test.ts` 21/21（含「0 文档不重写热层」端到端）；smoke 92/1，唯一失败是 **PR#5 遗留的探针**（见下） |
-| M2 | S3 判据统一 + S5 字段统一 | 未开始 | — |
+| M1 | S1 幂等化 | **已完成**（`3c6b9a5`） | 全量 93 文件 / 900 例通过；`eval:search` 8/8、`eval:capability` PASS、`eval:quotes` PASS；smoke **93/0**；`lifecycle.test.ts` 12/12（空转不写盘、mtime 不变、写台账为空、绝对日期）；`api-docs.test.ts` 21/21（含「0 文档不重写热层」端到端） |
+| M2 | S3 判据统一 + S5 字段统一 | **已完成**（待提交） | 全量 95 文件 / 912 例通过；smoke **93/0**；新增 `dedup-session-reference.test.ts` 4/4、`topic-snapshot.test.ts` 4/4、`guide-queue.test.ts` 9/9（含 api_state / 哈希 / prompt 版本三条边界） |
 | M3 | S2 刷新入口 | 未开始 | — |
 | M4 | S4 可见性 + S6 文档收口 | 未开始 | — |
 
-**已知红项（与 S1 无关，已用基线代码对照确认）**：`tests/mcp-probe.mjs` 的四个补分检查在 `f754d0e` 基线上同样失败——PR#5 把 `save_memory` 收窄为「topic + content」之后，探针仍传 `session_id` / `evidence`，于是 0.35 基线那条永远对不上。补分边界仍由 `dedup-rescore.test.ts` 覆盖；探针改为断言显式记住写入 0.9 且不吸收会话，单独提交，不混进 S1。
+**探针红项已结清（`4784efc`，与 S1 分开提交）**：`tests/mcp-probe.mjs` 的四个补分检查在 `f754d0e` 基线上同样失败——PR#5 把 `save_memory` 收窄为「topic + content」之后，探针仍传 `session_id` / `evidence`，0.35 基线那条永远对不上。补分（0.35 → 0.55）仍由 `dedup-rescore.test.ts` 经 `commitEntry` 覆盖；探针改为断言「显式记住写入 0.9、忽略 session_id / evidence、相同正文只是普通去重、落盘不带 session_id」。
 
 ## 0. 结论先行
 
@@ -130,7 +130,12 @@
 - **B（兜底）**：`pendingTopics` 的判据额外接受 `api_state: ok` 且 hash 未变的会话，视同已处理。只用于清掉历史数据里的那 2 条，不替代 A′。
 - 两者同时实施时，需在 `AGENTS.md` 写明：队列判据（`api_state`）与视图判据（文档引用）不允许长期分叉，否则"加工完成但仍挂在待办"会变成第三种合法状态。
 
-**验收**：① 新增用例：`process` 路径去重命中（无 rescore）后该 session 从 PROCESS.md 消失，同时 `save_memory` 的 dedup 回执仍为"没写"；② 真实库上"`api_state: ok` 且无任何文档引用"的计数为 0——**不能用 `omem verify` 代替**，它核对的是置信度账本，与这条会话漂移无关；统计逻辑最终并入 S2 的 doctor 检查；③ 不改变 `dedup-rescore.test.ts` 的四条边界。
+**实施（M2 已完成）**：
+- A′ 落在 `core/commit.ts` 的 `referenceOnDedup`：`source !== 'llm'` 直接返回 null；已有该引用也返回 null（不重复写盘）；只改 `source_sessions`，正文/分数/证据/tags 全不动；`CommitResult.referenced` 携带 `{ session_id, applied }`，审计日志 `reason: 'session-reference'`。位于 `rescoreOnDedup` 之后调用，所以补分命中时不会多写一次。
+- B 没有新写一套解析：`pendingTopics` 直接复用队列的 `classifySession`（`process/guide.ts` 里以 `classifyQueueSession` 别名引入），`verdict === 'done'` 即视为已处理。这样 **prompt 版本升级会重新排队**、**内容改过（哈希不符）仍是待办**，与 `materializeQueue` 逐字同义。
+- `AGENTS.md` 增两条不变量：队列与清单只能有一个「已吸收」定义；主题元数据只能有一个来源。
+
+**验收**：① 新增用例：`process` 路径去重命中（无 rescore）后该 session 从 PROCESS.md 消失，同时 `save_memory` 的 dedup 回执仍为"没写"；② **视图口径**不再把已加工会话算作待办（`api_state: ok` 且哈希/prompt 版本对得上的会话）——注意存量里那 2 条**磁盘上仍无文档引用**，A′ 只保证新增的不会再产生这种形态，清洗历史数据靠 B 的判据兜住；③ 不改变 `dedup-rescore.test.ts` 的四条边界；④ `omem verify` 不能替代 ②，它核对的是置信度账本。
 
 ---
 
@@ -164,6 +169,8 @@
 - `content` 懒读：只有本项目会话需要全文，词表侧永远不需要；
 - `guide.ts` 的排序与降级逻辑保持原样，**不要**把"给清单排序的函数"拿来当加工词表——两者的读者与字段诉求不同，合并会把降级阶梯耦合进抽取路径。
 
+**实施（M2 已完成）**：`process/topics.ts` 的 `loadTopicSnapshot` 一次扫描后产出 `{ topic, domain, project, created, confidence, content }`，**内部按 created 从新到旧排序**（词表截断需要一个确定顺序），同 topic 取最新一份（与 `index.findActiveByTopic` 同口径）。`pipeline.ts` 删掉本地 `loadActiveTopics`，`guide.ts` 的 `collectExistingTopics` 退化为字段投影。`content` 不需要懒读——`listEntries` 本来就整篇读文件。
+
 **验收**：① 加工侧快照含 domain 且字段齐全，词表侧字段不变；② 两处 topic 集合与 project 字段完全一致（新增一致性用例）；③ PROCESS.md 的降级阶梯输出逐字节不变；④ 不把"单轮只扫一次"作为门槛。
 
 ---
@@ -196,12 +203,12 @@ S1 排第一：它有现成证据（`bd24934`），且不依赖任何其他议�
 
 ## 5. 验收门槛（沿用 v0.5 的既有门禁）
 
-- `npm test` 全绿（参考基线：2026-12-02 实测 93 文件 / 895 例通过；**以动手时的 `npm test` 为准**）；
+- `npm test` 全绿（参考基线：2026-12-02 实测 95 文件 / 912 例通过；**以动手时的 `npm test` 为准**）；
 - `npm run smoke` 全绿；
 - `npm run eval:search` / `eval:capability` / `eval:quotes` 三套不退化；
 - 预算三上限不超（payload / instructions / 工具描述）；
 - `npm run release:check` 通过；
-- 真实库只读验证：「`api_state: ok` 且无文档引用」计数 0（S2 的 doctor 检查或等价脚本）、`process --dry-run` 的 pending 与 PROCESS.md 头部计数相符。`omem verify` 只覆盖置信度账本，不能替代这两项。
+- 真实库只读验证：视图不再把「队列已判完成」的会话列为待办（S2 的 doctor 检查落地前用等价脚本核对）、`process --dry-run` 的 pending 与 PROCESS.md 头部计数相符。`omem verify` 只覆盖置信度账本，不能替代这两项。
 
 ## 6. 非目标（本阶段明确不做）
 

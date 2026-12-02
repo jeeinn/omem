@@ -230,6 +230,12 @@ export interface CommitResult {
    */
   rescored?: { from: number; to: number; applied: boolean };
   /**
+   * 去重命中但补记了会话引用（S3）：正文、分数、证据都没动，只是把这次运行的
+   * `session_id` 追加进 `source_sessions`，好让队列与 PROCESS.md 用同一份账。
+   * 只在自动抽取路径（`source: 'llm'`）出现；`save_memory` 仍回「什么都没写」。
+   */
+  referenced?: { session_id: string; applied: boolean };
+  /**
    * 覆写后分数低于原值。当前层换成了这次的引文（可以是 0 条），历史链不再抬分。
    * 只报告，不改变写入。`quotes` 是这次留下的 `evidence_current` 条数。
    */
@@ -512,6 +518,78 @@ function rescoreOnDedup(
   };
 }
 
+/**
+ * 去重命中时的「记一笔引用」（S3 A′）。
+ *
+ * 要解决的问题：`omem process` 处理完一条会话会写 `api_state: ok`，队列据此不再派发；
+ * 而 PROCESS.md 的待办判据原本只认「有没有文档引用这条会话」。正文碰巧与既有文档相同时
+ * （去重命中、又不到补分条件），两边都没有留下引用，于是这条会话**加工完成却永久挂在待办**。
+ * 真实库实测 38 条已加工会话里有 2 条是这样。
+ *
+ * 边界：
+ *   - 只服务 `source: 'llm'`。`save_memory` / `omem add` 的 manual 路径保持「什么都没写」——
+ *     那条回执是 Agent 侧的承诺（`save-feedback` 测试钉着），不能因为这里方便就改掉。
+ *   - 只动 `source_sessions`：正文、分数、证据、tags 一律不碰。
+ *   - 已经有了就不重复写，返回 null 走普通去重回执。
+ *
+ * 返回 null = 不适用，调用方按普通去重回执。
+ */
+function referenceOnDedup(
+  home: string,
+  config: OmemConfig,
+  index: OmemIndex,
+  dup: EntryRow,
+  input: CommitInput,
+  opts: CommitOpts,
+  redacted: number | undefined,
+): CommitResult | null {
+  if (input.source !== 'llm') return null;
+  const sessionId = input.session_id?.trim();
+  if (!sessionId) return null;
+
+  const loc = findByTopic(home, dup.topic, { includeArchived: true });
+  if (!loc) return null;
+  const fm = loc.entry.fm;
+  if (fm.session_id === sessionId || fm.source_sessions.includes(sessionId)) return null;
+
+  const existing = { topic: dup.topic, type: fm.type, tags: fm.tags, confidence: fm.confidence };
+  const referenced = { session_id: sessionId, applied: !opts.dryRun };
+  if (opts.dryRun) {
+    return finish(home, {
+      status: 'deduped',
+      topic: dup.topic,
+      redacted,
+      reason: 'Content already exists; the session reference would be recorded',
+      referenced,
+      existing,
+    }, input, opts);
+  }
+
+  fm.source_sessions = collectSourceSessions(input, fm);
+  const written = writeEntry(home, loc.entry);
+  if (loc.path !== written.path) rmSync(loc.path, { force: true });
+  index.upsert(loc.entry, written.path, written.content);
+  if (opts.refreshIndex !== false) generateMemoryIndex(home, index);
+  // 清单的待办判据读的正是 source_sessions，与补分路径同一套刷新语义。
+  if (opts.refreshGuide !== false) refreshGuide(home, index, config);
+  logOutcome(home, 'deduped', {
+    topic: dup.topic,
+    source: input.source,
+    redacted: redacted ?? 0,
+    reason: 'session-reference',
+    session_id: sessionId,
+    ...opts.audit,
+  });
+  return {
+    status: 'deduped',
+    topic: dup.topic,
+    path: written.path,
+    redacted,
+    referenced,
+    existing,
+  };
+}
+
 export function commitEntry(
   home: string,
   config: OmemConfig,
@@ -636,6 +714,10 @@ export function commitEntry(
     // 满足条件时补分（只改 frontmatter），否则退回平常的去重回执。
     const rescored = rescoreOnDedup(home, config, index, dup, topic, input, opts, redacted);
     if (rescored) return rescored;
+    // 没补分也要留下「这条会话被谁消化了」的痕迹，否则队列（api_state）与清单（文档引用）
+    // 会长期分叉——加工完成的会话永远挂在 PROCESS.md 待办里。
+    const referenced = referenceOnDedup(home, config, index, dup, input, opts, redacted);
+    if (referenced) return referenced;
     return finish(home, {
       status: 'deduped',
       topic: dup.topic,

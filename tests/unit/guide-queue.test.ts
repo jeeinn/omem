@@ -144,3 +144,34 @@ describe('pendingTopics', () => {
     expect(text).toContain('The project name is not a topic');
   });
 });
+
+// S3：待办判据必须与队列同口径。此前只看「有没有文档引用 / 有没有 skip」，
+// 于是「模型返回 0 份」或「去重命中但没补分」的会话加工完成后仍永久挂在清单里。
+describe('pendingTopics: 队列与清单同口径（S3）', () => {
+  it('api_state ok 且哈希匹配 → 不再进待办', () => {
+    put('done-a', 'proj-a');
+    index.setSessionApiState(sessionKey('cursor', 'done-a'), 'ok:v2:done-a');
+    const [, , , counts] = pendingTopics(home, index);
+    expect(counts.sessions).toBe(0);
+  });
+
+  it('内容改过（哈希对不上）→ 仍然是待办', () => {
+    put('done-b', 'proj-b');
+    index.setSessionApiState(sessionKey('cursor', 'done-b'), 'ok:v2:outdated-hash');
+    const [, , , counts] = pendingTopics(home, index);
+    expect(counts.sessions).toBe(1);
+  });
+
+  it('prompt 版本升级 → 重新排队', () => {
+    put('done-c', 'proj-c');
+    index.setSessionApiState(sessionKey('cursor', 'done-c'), 'ok:v1:done-c');
+    const [, , , counts] = pendingTopics(home, index);
+    expect(counts.sessions).toBe(1);
+  });
+
+  it('没有 api_state 的会话照旧是待办', () => {
+    put('fresh', 'proj-d');
+    const [, , , counts] = pendingTopics(home, index);
+    expect(counts.sessions).toBe(1);
+  });
+});

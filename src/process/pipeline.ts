@@ -9,7 +9,6 @@ import { generateMemoryIndex } from '../core/lifecycle.js';
 import { appendLog } from '../core/log.js';
 import { beginWriteJournal, endWriteJournal } from '../core/write-journal.js';
 import { autoCommit, commitEntry } from '../core/commit.js';
-import { listEntries } from '../core/store.js';
 import { scanSessions, type ScanResult } from '../collect/collector.js';
 import { COLLECTOR_SPECS } from '../collect/registry.js';
 import {
@@ -34,6 +33,7 @@ import {
 } from './api.js';
 import { materializeQueue, formatApiState, API_PROMPT_VERSION, type QueueItem } from './queue.js';
 import { scoreApiDoc } from './score.js';
+import { loadTopicSnapshot, type TopicSnapshot } from './topics.js';
 import { normalizeTopic } from '../core/commit.js';
 
 export interface RunOpts {
@@ -189,7 +189,7 @@ export async function runApiProcess(
 
   const mark = (done: number): void => opts.onProgress?.('Processing', done, total);
   // 一批只扫一次磁盘。本批新写成的 topic 追加进这份列表，后面的会话看得见。
-  const topics = loadActiveTopics(home);
+  const topics = loadTopicSnapshot(home);
 
   let fatal: unknown;
   try {
@@ -220,7 +220,7 @@ export async function runApiProcess(
           dupTopics++;
           apiLog({ status: 'possible-duplicate-topic', session: item.key, note });
         });
-        if (written) rememberTopic(topics, written, d.domain, isUnassigned(item.project_fp) ? undefined : item.project_fp, d.content);
+        if (written) rememberTopic(topics, d, isUnassigned(item.project_fp) ? undefined : item.project_fp, written.confidence);
       }
       // 规则 5 写序：先文件后索引
       const okState = formatApiState({ status: 'ok', prompt: API_PROMPT_VERSION, hash: item.content_hash, count: 0 });
@@ -355,40 +355,22 @@ function isUnassigned(projectFp: string | undefined): boolean {
   return !projectFp || projectFp === 'unknown';
 }
 
-interface TopicSnapshot {
-  topic: string;
-  domain: string;
-  project?: string;
-  content: string;
-}
-
-/** 一批加工共用的 active 词表。同 topic 只留第一次见到的。 */
-function loadActiveTopics(home: string): TopicSnapshot[] {
-  const seen = new Set<string>();
-  const out: TopicSnapshot[] = [];
-  for (const loc of listEntries(home)) {
-    const topic = loc.entry.fm.topic;
-    if (loc.entry.fm.status !== 'active' || !topic || seen.has(topic)) continue;
-    seen.add(topic);
-    out.push({
-      topic,
-      domain: loc.entry.fm.domain,
-      project: loc.entry.fm.project,
-      content: loc.entry.body,
-    });
-  }
-  return out;
-}
-
+/** 本批新写成的 topic 补进快照：后面的会话要看得见它（同项目续写 / 跨项目避重）。 */
 function rememberTopic(
   topics: TopicSnapshot[],
-  topic: string,
-  domain: string,
+  doc: DocItem,
   project: string | undefined,
-  content: string,
+  confidence: number,
 ): void {
-  if (topics.some((t) => t.topic === topic)) return;
-  topics.push({ topic, domain, project, content });
+  if (topics.some((t) => t.topic === doc.topic)) return;
+  topics.push({
+    topic: doc.topic,
+    domain: doc.domain,
+    project,
+    created: nowIso(),
+    confidence,
+    content: doc.content,
+  });
 }
 
 const CATALOG_CAP = 80;
@@ -429,7 +411,7 @@ function commitDoc(
   doc: DocItem,
   report: RunReport,
   warnDup: (note: string) => void,
-): string | null {
+): { topic: string; confidence: number } | null {
   const topic = normalizeTopic(doc.topic);
   if (!topic) return null;
   const unassigned = isUnassigned(item.project_fp);
@@ -475,7 +457,7 @@ function commitDoc(
       incomingChars: result.diff.incomingChars,
     });
   }
-  return result.status === 'written' ? topic : null;
+  return result.status === 'written' ? { topic, confidence: scored.confidence } : null;
 }
 
 function emptyReport(tier: Tier): RunReport {

@@ -11,6 +11,9 @@ import { deriveTitle } from '../core/entry.js';
 import { listEntries } from '../core/store.js';
 import { readStoredSession, sessionUserHash, splitSessionKey } from '../collect/session-store.js';
 import { buildAutomationCorpus, classifySession } from './automation.js';
+// 队列侧与清单侧共用同一个「已加工」判定：两套判据分叉是 S3 那个漂移的根。
+import { classifySession as classifyQueueSession } from './queue.js';
+import { loadTopicSnapshot } from './topics.js';
 import { RULE_CONFIDENCE, RULE_EVIDENCE } from '../context/instructions.js';
 import type { OmemConfig } from '../core/config.js';
 import type { OmemIndex } from '../core/index.js';
@@ -115,16 +118,14 @@ export interface ExistingTopic {
  * 不需要另外拿 id（supersedes 那一整套已经不存在了）。
  */
 export function collectExistingTopics(home: string): ExistingTopic[] {
-  const byTopic = new Map<string, ExistingTopic>();
-  for (const loc of listEntries(home)) {
-    const fm = loc.entry.fm;
-    if (fm.status !== 'active' || !fm.topic) continue;
-    const prev = byTopic.get(fm.topic);
-    // 同 topic 多份 active 是异常态，取最新创建的一份（与 index.findActiveByTopic 同口径）。
-    if (prev && prev.created >= fm.created) continue;
-    byTopic.set(fm.topic, { name: fm.topic, confidence: fm.confidence, created: fm.created, project: fm.project });
-  }
-  return [...byTopic.values()].sort((a, b) => (a.created < b.created ? 1 : -1));
+  // 快照已按 created 从新到旧排序，且同 topic 只留最新一份——这里只做字段投影，
+  // 不再自己扫一遍目录（S5：字段口径必须只有一处定义）。
+  return loadTopicSnapshot(home).map((t) => ({
+    name: t.topic,
+    confidence: t.confidence,
+    created: t.created,
+    project: t.project,
+  }));
 }
 
 /**
@@ -511,10 +512,14 @@ export function pendingTopics(
   for (const rec of index.listSessions()) {
     const { agent, sessionId } = splitSessionKey(rec.session_id);
     const project = rec.project_fp || 'unknown';
+    // S3：队列说「已加工」的会话也算处理过。判据与 `materializeQueue` 共用 `classifySession`，
+    // 不再只看「有没有文档引用」——那会让「加工完成但没记引用」的会话永久挂在待办里。
     const handled = absorbed.has(sessionId) || absorbed.has(rec.session_id)
-      || skipped.has(sessionId) || skipped.has(rec.session_id);
+      || skipped.has(sessionId) || skipped.has(rec.session_id)
+      || classifyQueueSession(rec).verdict === 'done';
     const uh = handled ? '' : userHashOf(rec.path);
-    // 待办的唯一判据是「这个 session_id 有没有被某份文档引用 / 有没有被 skip」。
+    // 待办判据：会话被某份文档引用、被 skip，或队列已判定加工完成（api_state ok 且哈希/版本对得上）。
+    // 第三条必须与 `materializeQueue` 同口径，否则「加工完成但没记引用」会永久挂在待办里。
     const isPending = !handled;
     if (!isPending) {
       // 已处理（吸收 / skip / 同片段已吸收）的会话不再是待办，但它可能是这一组与现实文档的连线：

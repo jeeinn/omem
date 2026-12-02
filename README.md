@@ -217,7 +217,7 @@ omem add "连接池上限 20，超过排队（补充：不要盲调大）" --top
 
 **引文逐字审计（`omem verify --quotes`，v0.4.0）**：仅对 `active` + `source=agent` + 未经人工过目的条目，检查 `evidence_current`（缺席时退回 `evidence`）是否为某篇 `## user` 正文的**严格逐字子串**——不大小写折叠、不归一化标点，助手机的回答永不作证据。这里刻意**不复用计分用的归一化比对**：计分允许标点/大小写等价，审计要证明的是「逐字抄自用户原话」，两把尺子用途不同，也没有引入第三种 hash。命中扫描全库会话（不只 `session_id`），避免台账漏记造成假未命中。合法零引文条目（0.35 ungrounded）单列 `zero-quote`、不进分母、不判失败；全库零引文时覆盖率显示 `n/a` 而非 100%。结果写入 `logs/omem.log` 的 `quote-coverage` 行；`--quotes` 是 opt-in，无此旗标时 `verify` 行为与 v0.3.2 完全一致（永远返回 0）。有未命中时该命令返回 2（政策拒绝），`release-check` 汇总后自身返回 1。发布门禁跑的是 `tests/eval/quote-coverage.json` 固定 fixture（隔离 `OMEM_HOME`，不读真实记忆）——验证审计机制按预期工作，不对用户自己的库做发布判定；`npm run eval:quotes` 可单独复跑。
 
-正文完全相同的再次写入仍会被去重挡回，**但分数会被补**：如果这次带的 `evidence` 现在锚得上（典型情形是会话在写入之后才被 `omem sync` 收进来），frontmatter 里的 `confidence` 会刷成新算出的值，历史链 `evidence` 合并，`evidence_current` 换成这次的引文，正文一字不动（MCP 回执里的 `rescored` 会说这件事）。只升不降；人工过目过的 0.9 不碰。补采之后想让一条 0.35 的记忆自愈，就把它连同现在能锚上的引文再发一次——不用改写正文。补分会一并重算 `PROCESS.md`：这次引用的会话并入文档后，立刻退出待吸收清单。
+正文完全相同的再次写入仍会被去重挡回，**但分数会被补**：如果这次带的 `evidence` 现在锚得上（典型情形是会话在写入之后才被 `omem sync` 收进来），frontmatter 里的 `confidence` 会刷成新算出的值，历史链 `evidence` 合并，`evidence_current` 换成这次的引文，正文一字不动（MCP 回执里的 `rescored` 会说这件事）。只升不降；人工过目过的 0.9 不碰。补采之后想让一条 0.35 的记忆自愈，就把它连同现在能锚上的引文再发一次——不用改写正文。补分或补记会话引用都会一并重算 `PROCESS.md`：这次引用的会话并入文档后，立刻退出待吸收清单。
 
 主题名规范：建议英文小写连字符（`knee-rehab`、`pool-tuning`），专有名词保留原文。中文等 CJK 主题名合法，但同一件事换个说法就会变成第二个主题——名字是唯一身份，没有第二种归并机制。
 
@@ -284,7 +284,7 @@ schtasks /Create /TN "omem-collect" /SC MINUTE /MO 30 /F ^
 
 `scripts/collect.sh` 和 `collect.ps1` 只是 `omem sync` 的封装，不进 npm 包。定时任务会重写 `PROCESS.md`；Agent 正在读的那一版可能过期，间隔别短于 30 分钟。采集不写结论。
 
-`PROCESS.md` 在 `omem sync`、`omem process`、`omem skip` 时重算，列出尚未由 `omem process` 整理的会话。`save_memory` 不吸收会话，所以不会因为一次当场记住就把尚未采集的对话划出清单。写入仍各留一笔本地 git 提交（`auto_commit = "session"`，默认开；数据仓不是 git 仓库时静默跳过并在回执里说明），`omem backup` 负责推送远端。
+`PROCESS.md` 在 `omem sync`、`omem process`、`omem skip` 时重算，列出尚未由 `omem process` 整理的会话。判据与加工队列同口径：已经被某份活文档引用、或队列已记 `api_state: ok`（内容没再改过）的会话都不会留在清单里，所以一次返回 0 份、或正文被去重挡回的加工也会让对应会话退出待办。`save_memory` 不吸收会话，所以不会因为一次当场记住就把尚未采集的对话划出清单。写入仍各留一笔本地 git 提交（`auto_commit = "session"`，默认开；数据仓不是 git 仓库时静默跳过并在回执里说明），`omem backup` 负责推送远端。
 
 ## 开发
 
