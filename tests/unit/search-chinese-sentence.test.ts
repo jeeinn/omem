@@ -1,7 +1,4 @@
-// 整句中文查询必须能命中；显式空格的多词查询必须保持严格 AND。
-//
-// 这是第 3 点的验收口径：(a) 用户/agent 用整句提问不该 0 命中；
-// (b) multi-hop 的产品语义（两个子问题拼成一个查询时不命中）不能被放宽改掉。
+// 整句中文查询必须能命中。空格多词：一篇含全部词时不放宽；否则按命中词数回退。
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { OmemIndex } from '../../src/core/index.js';
@@ -45,15 +42,30 @@ describe('chinese sentence query', () => {
     expect(page.matched).toBeGreaterThan(0);
   });
 
-  it('an explicitly spaced query stays strict AND (multi-hop semantics preserved)', () => {
-    write('rehab-coach', '康复教练建议每周三次训练。');
-    write('knee-rehab', '膝盖康复：静蹲隔天，加单腿硬拉。');
+  it('a document that contains every word stays a full match and excludes partials', () => {
+    write('knee-health', '膝盖健康：静蹲隔天。');
+    write('diet', '健康饮食，少盐。');
 
-    // 两个词各自命中不同文档，但拼起来必须 0 命中——这是有意的产品语义。
-    const page = searchEntriesPage(index, { query: '康复教练 静蹲', limit: 10 });
-    expect(page.tokens).toEqual(['康复教练', '静蹲']);
+    const page = searchEntriesPage(index, { query: '膝盖 健康', limit: 10 });
+    expect(page.tokens).toEqual(['膝盖', '健康']);
     expect(page.relaxed).toBeUndefined();
-    expect(page.matched).toBe(0);
+    expect(page.rows.map((r) => r.topic)).toEqual(['knee-health']);
+  });
+
+  it('an explicitly spaced query falls back to partial matches ranked by how many words hit', () => {
+    write('rehab-coach', '康复教练建议每周三次训练。');
+    write('knee-only', '只有静蹲。');
+    write('both', '康复教练安排静蹲。');
+
+    const split = searchEntriesPage(index, { query: '康复教练 静蹲', limit: 10 });
+    expect(split.tokens).toEqual(['康复教练', '静蹲']);
+    expect(split.relaxed).toBeUndefined();
+    expect(split.rows.map((r) => r.topic)).toEqual(['both']);
+
+    const page = searchEntriesPage(index, { query: '康复教练 静蹲 饮食', limit: 10 });
+    expect(page.relaxed).toBe(true);
+    expect(page.rows[0].topic).toBe('both');
+    expect(page.rows.map((r) => r.topic).sort()).toEqual(['both', 'knee-only', 'rehab-coach']);
   });
 
   it('relaxation only applies to auto-split queries and is reported', () => {

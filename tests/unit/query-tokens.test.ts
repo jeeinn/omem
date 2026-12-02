@@ -1,7 +1,5 @@
-// 中文查询规范化：整句必须能拆，显式空格必须保持严格 AND。
-//
-// 这套断言同时守住两件事：整句问句能被检索到（体验），
-// 以及 multi-hop 的「拼起来的查询不该命中」不被 OR 回退破坏（产品语义）。
+// 中文查询规范化：整句必须能拆，显式空格不被再切。
+// 空格多词的 OR 回退在 search.ts，不在这里。
 import { describe, it, expect } from 'vitest';
 import { queryTokens } from '../../src/core/query-tokens.js';
 

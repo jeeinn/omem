@@ -1,6 +1,6 @@
 {
   "kind": "search-capability",
-  "note": "四类检索能力的可复现标注集：current-value / historical / multi-hop / abstain，外加两条排序消融。由 scripts/eval-search-capability.mjs 与 tests/unit/search-capability.test.ts 共用。离线、零模型、零网络；语料建在临时 OMEM_HOME，历史值题显式建仓并调用 autoCommit 造版本链。historical 用例同时断言 git 数据层可恢复旧值、产品层 as_of 能检索到旧值（product_as_of_supported=true），并断言返回行的 path 是 git 对象引用、快照正文来自旧版本。",
+  "note": "四类检索能力的可复现标注集：current-value / historical / multi-hop / abstain，外加两条排序消融。由 scripts/eval-search-capability.mjs 与 tests/unit/search-capability.test.ts 共用。离线、零模型、零网络；语料建在临时 OMEM_HOME，历史值题显式建仓并调用 autoCommit 造版本链。historical 用例同时断言 git 数据层可恢复旧值、产品层 as_of 能检索到旧值（product_as_of_supported=true），并断言返回行的 path 是 git 对象引用、快照正文来自旧版本。multi-hop 的 single_query 在没有一篇含全部词时返回两个主题并标 single_query_relaxed。",
   "documents": [
     { "topic": "pool-limit", "content": "Redis 连接池上限 20，超过就排队", "confidence": 0.8 },
     { "topic": "pool-limit-old", "content": "旧版连接池参数调优笔记（已冷却）", "confidence": 0.9, "status": "stale" },
@@ -73,7 +73,8 @@
         { "query": "静蹲", "expected_topics": ["knee-rehab"] }
       ],
       "single_query": "康复教练 静蹲",
-      "single_query_expected_topics": []
+      "single_query_expected_topics": ["rehab-coach", "knee-rehab"],
+      "single_query_relaxed": true
     },
     {
       "id": "mh-02",
@@ -83,7 +84,8 @@
         { "query": "S3 权限", "expected_topics": ["s3-perms"] }
       ],
       "single_query": "流水线产物 S3 权限",
-      "single_query_expected_topics": []
+      "single_query_expected_topics": ["deploy-pipeline", "s3-perms"],
+      "single_query_relaxed": true
     },
     {
       "id": "ab-01",

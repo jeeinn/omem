@@ -122,14 +122,19 @@ describe(`search capability dataset (${DATA.kind})`, () => {
     }
   });
 
-  it('multi-hop: each hop resolves alone, a joined query does not', () => {
+  it('multi-hop: each hop resolves alone; a joined query is a partial match', () => {
     const hops = DATA.cases.filter((c) => c.kind === 'multi-hop');
     expect(hops.length).toBeGreaterThan(0);
     for (const c of hops) {
       for (const step of c.steps) {
         expect(search({ query: step.query })).toEqual([...step.expected_topics].sort());
       }
-      expect(search({ query: c.single_query })).toEqual([...c.single_query_expected_topics].sort());
+      const joined = searchEntriesPage(index, {
+        query: c.single_query, limit: 20, staleWeight: config.process.stale_weight,
+      });
+      expect(joined.rows.map((r) => r.topic).sort()).toEqual([...c.single_query_expected_topics].sort());
+      expect(joined.relaxed).toBe(true);
+      expect(c.single_query_relaxed).toBe(true);
     }
   });
 

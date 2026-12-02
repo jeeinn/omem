@@ -1,7 +1,7 @@
 // omem search：检索（规格 §7）。输出附时效标注（规格 §4.4）。
 import { openCtx } from '../core/ctx.js';
-import { searchEntriesPage, searchSessions } from '../core/search.js';
-import { formatNoHits } from '../core/search-format.js';
+import { searchEntriesPage, searchSessionsPage } from '../core/search.js';
+import { formatNoHits, PARTIAL_MATCH_LINE } from '../core/search-format.js';
 import { readEntryFile } from '../core/store.js';
 import { parseEntry } from '../core/entry.js';
 import type { AsOfRow } from '../core/history.js';
@@ -37,11 +37,13 @@ async function searchBody(
     throw new UsageError('--as-of only applies to conclusions; drop --sessions or --as-of.');
   }
   if (flagBool(args.flags, 'sessions')) {
-    const hits = searchSessions(index, query, config.search.top_k);
+    const page = searchSessionsPage(index, query, config.search.top_k, { relax: true });
+    const hits = page.hits;
     if (hits.length === 0) {
       console.log(`No sessions found matching "${query}".`);
       return 0;
     }
+    if (page.relaxed) console.log(`${PARTIAL_MATCH_LINE}\n`);
     console.log(`Found ${hits.length} session(s):\n`);
     hits.forEach((row, i) => {
       console.log(`${i + 1}. ${row.session_key} · project ${row.project_fp || 'unknown'}`);
@@ -84,6 +86,7 @@ async function searchBody(
   if (page.snapshot) {
     console.log(`Read-only historical snapshot ${page.snapshot.rev} (committed ${page.snapshot.committedAt}; ${page.snapshot.count} document(s)).\n`);
   }
+  if (page.relaxed) console.log(`${PARTIAL_MATCH_LINE}\n`);
   const unit = hits.length === 1 ? 'memory' : 'memories';
   console.log(`Found ${hits.length} ${unit}${all ? ' (including archived)' : ''}:\n`);
   if (page.matched > hits.length) {
