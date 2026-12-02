@@ -300,6 +300,24 @@ function pendingPaths(home: string): string[] {
     .map((line) => (line.includes(' -> ') ? line.split(' -> ').pop() as string : line));
 }
 
+/**
+ * `.gitignore` 已声明、却仍被跟踪的派生视图。
+ *
+ * 为什么需要它：忽略规则只对**未跟踪**文件生效。历史上被提交过的 `PROCESS.md`
+ * 会一直留在索引里，于是每次渲染都是一笔 diff，还会被自动提交带进历史——
+ * 「只把事实源纳入版本控制」这句话在数据仓里就成了假话（实测每轮 process 都带一条）。
+ * doctor 用它报出这种状态；修复动作留给用户（`git rm --cached`），不自动改数据仓的索引。
+ */
+const DERIVED_VIEWS = ['PROCESS.md'];
+
+export function trackedDerivedViews(home: string): string[] {
+  if (!existsSync(join(home, '.git'))) return [];
+  if (!GitBackend.available()) return [];
+  return DERIVED_VIEWS.filter(
+    (rel) => existsSync(join(home, rel)) && gitTry(['ls-files', '--error-unmatch', '--', rel], home).ok,
+  );
+}
+
 export function commitLocal(home: string, message: string, paths: string[]): LocalCommitResult {
   if (!existsSync(join(home, '.git'))) {
     return { committed: false, reason: 'not a git repository' };

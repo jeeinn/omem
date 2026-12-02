@@ -14,6 +14,7 @@ import { OMEM_REQUIRED_NODE, OMEM_VERSION } from '../core/version.js';
 import { COLLECTOR_IDS, getCollector } from '../collect/collector.js';
 import { deepseekZstdError } from '../collect/deepseek.js';
 import { getBackend } from '../sync/backend.js';
+import { trackedDerivedViews } from '../sync/git.js';
 import { flagBool } from '../cli-args.js';
 import type { ParsedArgs } from '../cli-args.js';
 
@@ -123,6 +124,16 @@ export async function cmdDoctor(args: ParsedArgs): Promise<number> {
     } catch (e) {
       checks.push({ level: 'warn', label: 'Backup', detail: e instanceof Error ? e.message : String(e) });
     }
+
+    // 派生视图的跟踪状态：忽略规则只管未跟踪文件，历史提交过的副本会一直产生 diff。
+    const trackedViews = trackedDerivedViews(home);
+    checks.push({
+      level: trackedViews.length === 0 ? 'ok' : 'warn',
+      label: 'Derived',
+      detail: trackedViews.length === 0
+        ? 'derived views are not versioned (as .gitignore says)'
+        : `${trackedViews.join(', ')} is tracked but ignored — every render becomes a commit; run: git rm --cached ${trackedViews.join(' ')}`,
+    });
 
     // 4) zstd（只影响 deepseek 采集器）
     const builtin = typeof (zlib as unknown as { zstdDecompressSync?: unknown }).zstdDecompressSync === 'function';

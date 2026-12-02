@@ -24,7 +24,7 @@
 
 三条红线（本阶段不破）：不新增第四份 topic 视图；不引入常驻 daemon；不允许自动删除会话行或记忆。
 
-**修订记录**：2026-12-02 第二轮评审批次——S1 提到 M1；S3 影响与验收改写（不再断言 Agent 会自行吸收）；S2 的一致性检查由 mtime 比较改为集合比较，`review --confirm` 一条降为条件成立；S5 由"性能"改为"字段统一"并退出 M1；S6 修正读者描述与 `.gitignore` 引用。
+**修订记录**：2026-12-02 第三轮——§7 三个开放问题已裁决（7.1 不建合并通道、7.2 升版条件、7.3 脱钩但不自动执行），M4 补 `Derived` 检查。第二轮评审批次——S1 提到 M1；S3 影响与验收改写（不再断言 Agent 会自行吸收）；S2 的一致性检查由 mtime 比较改为集合比较，`review --confirm` 一条降为条件成立；S5 由"性能"改为"字段统一"并退出 M1；S6 修正读者描述与 `.gitignore` 引用。
 
 ## 1. 实测基线（2026-12-02，真实仓 `~/.omem`）
 
@@ -236,8 +236,33 @@ S1 排第一：它有现成证据（`bd24934`），且不依赖任何其他议�
 - 不引入 daemon / watcher 来保证视图新鲜（保持按需刷新）；
 - 不改 `RULE_*` 与 `save_memory` 契约（沿用 v0.5 红线）。
 
-## 7. 开放问题
+## 7. 开放问题的裁决（2026-12-02）
 
-1. **跨项目同主题**：硬跳过会让结论丢失。是否需要一个显式的合并通道（`omem add --topic` 之外的 `omem merge-topic --from <slug> --into <slug>`）？倾向先不建，等真实撞车次数 ≥3 再评估。
-2. **`API_PROMPT_VERSION` 的升级条件**：本轮为了不重跑全库而不升版。什么情况下值得升（例如词表语义再变一次）？建议把"是否提升"写成决策记录，而不是每次临时判断。
-3. **PROCESS.md 是否该脱离版本控制**：数据仓的忽略规则（`sync/git.ts` 的 `DATA_GITIGNORE`）已经排除 `PROCESS.md`，但它仍留在历史提交里被跟踪，所以每次渲染都会出现在 `git status`。若要彻底脱钩，只在**用户数据仓**执行 `git rm --cached PROCESS.md`，**不要对本仓库（omem 源码仓）执行**；`MEMORY-INDEX.md` 不在忽略列表内，继续入库。是否做，留给 M4 决定。
+### 7.1 跨项目同主题 —— **不建合并通道（NO-GO，附重评条件）**
+
+撞车要同时满足「两个项目真有同一主题」与「模型恰好选了同一个 slug」。目前真实库 0 次（`cross-project-topic-reused` 尚无记录）；而 `omem merge-topic` 至少得处理归档、证据链合并、`project` 迁移三件事，代价远大于收益。
+
+**重评条件**：日志里出现 **≥3 组不同的 `(topic, from_project, to_project)`**。计数：
+
+```bash
+grep -o '"status":"cross-project-topic-reused"[^}]*}' ~/.omem/logs/omem.log | sort | uniq -c
+```
+
+在此之前，替代方案是 S4 已落地的三件事：硬跳过、单独计数（`foreign_skipped`）、提示走 `omem add --topic` 或先归档原文档。
+
+### 7.2 `API_PROMPT_VERSION` —— **只在「旧文档会变成错的」时升**
+
+- **升版**：输出契约或语义变了，按旧 prompt 写下的文档会被判成错误结论（例如词表从「可复用」改为「仅参考」这类会改变既有正文含义的变更）。
+- **不升版**：只影响未来写入的质量与风格，旧文档仍然成立（PR#6 的词表收束属此类，已在 CHANGELOG 写明代价：存量 topic 名字不会重新收敛）。
+- **代价**：升版 = 全量重排（`requeuedByPrompt`）。当前库约 1,200 条待加工会话，重跑成本用 `omem process --dry-run` 的 token 估算先行确认。
+- **落点**：常量在 `process/queue.ts`；改动必须同步 CHANGELOG 里那句代价说明，不另开决策文档。
+
+### 7.3 `PROCESS.md` 的版本控制 —— **应脱钩，但不自动执行**
+
+现状被证实不是理论问题：`.gitignore` 声明了它，可历史提交过的副本仍被跟踪，于是**每轮 `omem process` 都带一条 PROCESS.md 的 diff 进历史**（实测 `78cbf17` 那笔里有 18 行）。忽略规则只管未跟踪文件，这一点无法靠改 `.gitignore` 修好。
+
+裁决：**不在 omem 里自动 `git rm --cached`**——那是在改用户数据仓的索引，超出「写入一笔记忆」的授权范围，而且与「冲突只报告」的既有姿态不一致。落地方式改为可观测 + 一行修复：
+
+- `omem doctor` 新增 `Derived` 检查（`trackedDerivedViews`，`sync/git.ts`），报出仍被跟踪的派生视图并给出确切命令；
+- 用户执行 `git rm --cached PROCESS.md`（**只对用户数据仓**，不针对 omem 源码仓）后，该行转为 ok；
+- `MEMORY-INDEX.md` 不在忽略列表内，继续入库。

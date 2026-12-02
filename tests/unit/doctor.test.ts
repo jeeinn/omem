@@ -4,6 +4,8 @@
 // 真实原因分散在 Node 版本、原生绑定、config、git、采集器根目录五处。
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { cmdDoctor, compareVersion, parseNodeFloor } from '../../src/commands/doctor.js';
 import { saveConfig, defaultConfig } from '../../src/core/config.js';
 import { OmemIndex } from '../../src/core/index.js';
@@ -77,6 +79,23 @@ describe('omem doctor', () => {
     const text = logs.join('\n');
     expect(text).toContain('dangling reference');
     expect(text).toContain('ghost-1');
+  });
+
+  it('flags a derived view that is ignored but still tracked', async () => {
+    writeFileSync(join(home, 'PROCESS.md'), '# PROCESS\n');
+    const git = (args: string[]) => execFileSync('git', args, { cwd: home, encoding: 'utf8', stdio: 'pipe' });
+    git(['init', '-q']);
+    git(['add', '-f', 'PROCESS.md']); // 历史遗留：忽略规则管不住已跟踪文件
+
+    await cmdDoctor({ _: [], flags: {} });
+    const text = logs.join('\n');
+    expect(text).toContain('PROCESS.md is tracked but ignored');
+    expect(text).toContain('git rm --cached PROCESS.md');
+  });
+
+  it('reports derived views as unversioned when the store is not a git repo', async () => {
+    await cmdDoctor({ _: [], flags: {} });
+    expect(logs.join('\n')).toContain('derived views are not versioned');
   });
 
   it('--strict still exits 0 when there is no error-level problem', async () => {
