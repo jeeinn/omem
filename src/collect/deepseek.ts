@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import * as zlib from 'node:zlib';
 import { expandHome } from '../core/paths.js';
-import type { SessionFile } from './claude-code.js';
+import { resolveProjectFp, type SessionFile } from './claude-code.js';
 import { stripHarness } from './dialogue.js';
 import type { SessionDigest, UnifiedMessage } from './types.js';
 
@@ -210,7 +210,7 @@ export function parseDeepSeekFile(path: string): SessionDigest | null {
   return {
     session_id: sessionId,
     agent: 'deepseek',
-    project_fp: cwd ?? 'unknown',
+    project_fp: cwd ? resolveProjectFp(cwd) : 'unknown',
     cwd,
     started_ts: messages[0].ts,
     ended_ts: messages[messages.length - 1].ts,
@@ -249,7 +249,7 @@ function makeMessage(
     session_id: sessionId,
     agent: 'deepseek',
     ts: fallbackTs, // deepseek 消息无独立时间戳：占位，稳定
-    project_fp: cwd ?? 'unknown',
+    project_fp: cwd ? resolveProjectFp(cwd) : 'unknown',
     role,
     content,
     msg_uuid: `${sessionId}#${seq}`,

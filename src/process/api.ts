@@ -13,8 +13,8 @@ Output a JSON array only, with no other text. Each item follows this format:
 {"topic":"kebab-case-slug","content":"3-10 sentences, conclusions only","type":"preference|fact|decision|experience","domain":"coding|general|...","evidence":["verbatim quote from a user message, at least 12 characters"],"tags":["..."]}
 Rules:
 - At most 5 items; one topic per item; each topic appears at most once in the array.
-- If existing living documents are provided and the session belongs to one of their topics, output the UPDATED full document for that topic (merge the new evidence, keep conclusions only) and reuse its topic slug exactly as given.
-- Create a new topic slug only when the session is truly about a new subject; prefer the provided slugs.
+- If existing living documents for this project are provided and the session continues one of them, output the UPDATED full document and reuse that slug exactly.
+- Create a new slug for a new subject, including a different programming language. Never reuse a slug whose project differs from this session, and never put a new subject into another subject's document.
 - Store conclusions and discard process; do not fabricate. A conclusion may come from the assistant reply when the user did not restate it.
 - evidence strings must be copied verbatim from user messages; do not paraphrase. If you cannot quote the user, output the conclusion with an empty evidence array.`;
 
@@ -288,6 +288,13 @@ export interface ExtractInput {
   sessionId: string;
   /** 注入的该项目既有 active 活文档（§7.2）；无 project 的会话为空数组（边界：只新建 topic）。 */
   existingDocs: { topic: string; content: string }[];
+  /**
+   * 其他项目的 topic 名（含 domain 与 project），不含正文。
+   * 只用来避开重名；project 不同的 slug 禁止复用。
+   */
+  topicCatalog?: { topic: string; domain: string; project?: string }[];
+  /** 词表被截断时，没列出来的条数。 */
+  topicCatalogHidden?: number;
 }
 
 /** 截断保留最近 N 字符（§3.6），头部标注 (truncated)。 */
@@ -309,6 +316,13 @@ export async function extractWithApi(
   const notes: string[] = [];
   const transcript = truncateBody(input.body, cfg.maxInputChars);
   let userMsg = `Session (project ${input.projectFp}):\n${transcript}`;
+  const catalog = input.topicCatalog ?? [];
+  if (catalog.length > 0) {
+    const hidden = input.topicCatalogHidden ?? 0;
+    userMsg += `\n\nTopics in other projects (do not reuse these slugs):\n`
+      + catalog.map((d) => `- ${d.topic} (${d.domain}${d.project ? `, ${d.project}` : ''})`).join('\n')
+      + (hidden > 0 ? `\n…${hidden} more not shown` : '');
+  }
   if (input.existingDocs.length > 0) {
     // §7.2 增量合并的实现机制：模型看得见既有活文档全文，同主题输出更新版
     userMsg += `\n\nExisting living documents for this project (if this session belongs to one of these topics, output the updated full document and reuse its topic slug exactly; otherwise create a new topic):\n`

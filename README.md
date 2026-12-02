@@ -109,7 +109,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 | --- | --- | --- |
 | `claude-code` | Claude Code | 会话 JSONL，`~/.claude/projects/` |
 | `workbuddy` | WorkBuddy | 会话目录 |
-| `cursor` | Cursor | 对话记录 |
+| `cursor` | Cursor / Grok Build | 对话记录，仍读 `~/.cursor/projects`。项目指纹与 Claude Code 相同：有 git remote 就用它的哈希 |
 | `qwenwork` | 千问办公（QwenWork） | 会话目录 |
 | `doubao` | 豆包办公（Doubao） | 会话目录，`%LOCALAPPDATA%` |
 | `deepseek` | DeepSeek Harness | 会话目录（zstd 压缩，读时解压） |

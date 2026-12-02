@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseSessionFile } from '../../src/collect/claude-code.js';
-import { parseCursorTranscript } from '../../src/collect/cursor.js';
+import { cwdFromCursorTranscript, parseCursorTranscript } from '../../src/collect/cursor.js';
 import { extractFromDigest } from '../../src/process/rules.js';
 
 const FIXTURE = [
@@ -27,6 +27,7 @@ describe('collector: Cursor transcript', () => {
       expect(after.mtimeMs).toBe(before.mtimeMs);
       expect(digest.agent).toBe('cursor');
       expect(digest.session_id).toBe('cursor-fixture-1');
+      expect(digest.project_fp).toBe('unknown');
       expect(digest.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
       const all = digest.messages.map((m) => m.content).join('\n');
       expect(all).toContain('以后都用手写 SQL');
@@ -37,6 +38,13 @@ describe('collector: Cursor transcript', () => {
       expect(candidates.some((c) => c.content.includes('手写 SQL'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not invent a cwd for names that are not an encoded path', () => {
+    for (const name of ['empty-window', '1780283974530']) {
+      const path = join('C:', 'fake', name, 'agent-transcripts', 'id', 'id.jsonl');
+      expect(cwdFromCursorTranscript(path)).toBeUndefined();
     }
   });
 
