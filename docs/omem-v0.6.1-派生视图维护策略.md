@@ -9,8 +9,8 @@
 | 阶段 | 议题 | 状态 | 验证 |
 | --- | --- | --- | --- |
 | M1 | S1 幂等化 | **已完成**（`3c6b9a5`） | 全量 93 文件 / 900 例通过；`eval:search` 8/8、`eval:capability` PASS、`eval:quotes` PASS；smoke **93/0**；`lifecycle.test.ts` 12/12（空转不写盘、mtime 不变、写台账为空、绝对日期）；`api-docs.test.ts` 21/21（含「0 文档不重写热层」端到端） |
-| M2 | S3 判据统一 + S5 字段统一 | **已完成**（待提交） | 全量 95 文件 / 912 例通过；smoke **93/0**；新增 `dedup-session-reference.test.ts` 4/4、`topic-snapshot.test.ts` 4/4、`guide-queue.test.ts` 9/9（含 api_state / 哈希 / prompt 版本三条边界） |
-| M3 | S2 刷新入口 | 未开始 | — |
+| M2 | S3 判据统一 + S5 字段统一 | **已完成**（`94c16bd`） | 全量 95 文件 / 912 例通过；smoke **93/0**；新增 `dedup-session-reference.test.ts` 4/4、`topic-snapshot.test.ts` 4/4、`guide-queue.test.ts` 9/9（含 api_state / 哈希 / prompt 版本三条边界） |
+| M3 | S2 刷新入口 | **已完成**（待提交） | 全量 97 文件 / 923 例通过；`view-refresh.test.ts` 6/6（双刷、redact 回流、MCP 对账删文件后回流、dangling / unaccounted / 闭合）；`degrade-log.test.ts` 4/4（同级不重记、跨级各记、恢复也记、状态丢失宁可重记）；`doctor.test.ts` 4/4 |
 | M4 | S4 可见性 + S6 文档收口 | 未开始 | — |
 
 **探针红项已结清（`4784efc`，与 S1 分开提交）**：`tests/mcp-probe.mjs` 的四个补分检查在 `f754d0e` 基线上同样失败——PR#5 把 `save_memory` 收窄为「topic + content」之后，探针仍传 `session_id` / `evidence`，0.35 基线那条永远对不上。补分（0.35 → 0.55）仍由 `dedup-rescore.test.ts` 经 `commitEntry` 覆盖；探针改为断言「显式记住写入 0.9、忽略 session_id / evidence、相同正文只是普通去重、落盘不带 session_id」。
@@ -109,7 +109,14 @@
    - `api_state: ok` 且 hash 未变、却没有任何文档引用的（加工完成但没记账，即 S3 的漂移）。
    两项都为 0 才算一致；PROCESS.md 是否新鲜，用"这两项为 0 且渲染计数与队列 pending 相符"判定，而不是文件新旧。
 
-**验收**：① `redact` 后 PROCESS.md 立刻出现被释放的会话；② catch-up 删除文档后同上；③ 人为删掉一份文档后，doctor 报出悬空引用与待办回流数，重建后两项归零。
+**实施（M3 已完成）**：
+- `refreshViews(home, index, config, { index, guide })` 落在 `process/guide.ts`，两半都默认刷；`commitEntry` 的三处（written / rescore / reference）、`redact`（两个分支）、MCP `prepareToolCall` 与启动 catch-up 全部改为调用它。`commit` 侧用 `refreshViewsSafely` 包一层 try/catch——此前热层重建没有异常保护，磁盘满时会在"文件已写、索引没刷"的中间态上报失败。
+- 渲染逻辑上提为 `buildProcessGuide`（返回 `{ text, counts }`）：`refreshProcessGuide` 与 pipeline 的 `publishGuide` 共用它，因此采集路径现在也会记录降级事件——但只在**降级级别变化**时记一条（`process/degrade-log.ts`，级别存在 `logs/guide-state.json`）。逐轮记会在清单长期顶满预算时退化成心跳。
+- `review --confirm` 按上表结论**未纳入**：真实库的 `## Topics` 已降到 compact，不印 `confidence`，纳入只会多一次全量扫描。
+- `doctor` 新增 `Views` 检查，底层是 `viewDrift`（`process/guide.ts`）：`dangling`（文档引用但磁盘无此会话）与 `unaccounted`（队列判完成但无引用），列出前 3 个 id 并给出处置提示。判据与视图渲染共用同一批函数，不会出现"体检通过、渲染却不同"。
+- **代价要说清**：MCP 对账只要发现任意外部改动（哪怕 Obsidian 改了一个字）就重算整份待办。这是"一次改动、两个视图一致"的必然成本，不是漏判；对账只在检测到变化时触发，不常驻。
+
+**验收**：① `redact` 后 PROCESS.md 立刻出现被释放的会话；② catch-up 删除文档后同上（`view-refresh.test.ts` 有专门的用例）；③ 人为删掉一份文档后，doctor 报出悬空引用与待办回流数，重建后两项归零；④ 连续两轮同级别降级只产生一条 `guide` 日志。
 
 **不做**：不引入 watcher 去轮询这两个文件。
 

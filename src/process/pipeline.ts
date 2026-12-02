@@ -20,7 +20,7 @@ import {
   writeSessionFile,
 } from '../collect/session-store.js';
 import type { SessionDigest } from '../collect/types.js';
-import { GUIDE_BATCH, collectExistingTopics, pendingTopics, renderGuide, writeProcessGuide, type GuideSessionRef, type GuideTopic } from './guide.js';
+import { buildProcessGuide, writeProcessGuide } from './guide.js';
 import {
   extractWithApi,
   resolveApiConfig,
@@ -527,14 +527,11 @@ function ingest(
 }
 
 function publishGuide(home: string, index: OmemIndex, config: OmemConfig, dryRun: boolean, report: RunReport, silent = false): void {
-  const [topics, remaining, unassigned, counts] = pendingTopics(home, index, config);
+  // 渲染逻辑与 `refreshViews` 共用 `buildProcessGuide`，只有「计数要回报给 report」是这里多出来的。
+  const { text, counts } = buildProcessGuide(home, index, config);
   report.waitingTopics = counts.topics;
   report.waitingUnassigned = counts.unassigned;
   report.waitingSessions = counts.sessions;
-  const text = renderGuide(topics, remaining, unassigned, collectExistingTopics(home), {
-    sessions: counts.sessions,
-    shownSessions: counts.shownSessions,
-  });
   if (!dryRun) {
     const path = writeProcessGuide(home, text);
     report.notes.push(`Processing guide written to ${path}`);

@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs';
 import * as zlib from 'node:zlib';
 import { openCtx } from '../core/ctx.js';
+import { viewDrift } from '../process/guide.js';
 import { files } from '../core/paths.js';
 import { OMEM_REQUIRED_NODE, OMEM_VERSION } from '../core/version.js';
 import { COLLECTOR_IDS, getCollector } from '../collect/collector.js';
@@ -93,6 +94,24 @@ export async function cmdDoctor(args: ParsedArgs): Promise<number> {
       detail: `${rows.length} (active ${active}, stale ${stale}, archived ${archived})`,
     });
     checks.push({ level: 'ok', label: 'Sessions', detail: String(index.listSessions().length) });
+
+    // 视图一致性：文档引用的会话 vs 磁盘上的会话。比集合，不比 mtime——删掉一份较旧的
+    // 文档时最大 mtime 可能不变，时间戳会漏判（S2）。
+    const drift = viewDrift(home, index);
+    const driftBits: string[] = [];
+    if (drift.dangling.length > 0) {
+      // 引用悬空：文档说的那个会话文件不见了。要么找回会话原文，要么把引用它的文档改掉。
+      driftBits.push(`${drift.dangling.length} dangling reference(s): ${drift.dangling.slice(0, 3).join(', ')} (the cited session file is gone; restore it or redact the citing document)`);
+    }
+    if (drift.unaccounted.length > 0) {
+      // 加工完成但没有文档引用：队列不会再重试它，处置权在人。
+      driftBits.push(`${drift.unaccounted.length} processed session(s) with no citation: ${drift.unaccounted.slice(0, 3).join(', ')} (run omem skip <id>, or rewrite the topic that should cite it)`);
+    }
+    checks.push({
+      level: driftBits.length === 0 ? 'ok' : 'warn',
+      label: 'Views',
+      detail: driftBits.length === 0 ? 'references and backlog agree' : driftBits.join(' · '),
+    });
 
     // 3) git 数据仓（backend 不可用时只是 warn：没配远端也能用）
     try {

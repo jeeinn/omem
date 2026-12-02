@@ -6,6 +6,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { cmdDoctor, compareVersion, parseNodeFloor } from '../../src/commands/doctor.js';
 import { saveConfig, defaultConfig } from '../../src/core/config.js';
+import { OmemIndex } from '../../src/core/index.js';
+import { commitEntry } from '../../src/core/commit.js';
 import { makeHome, cleanupHome, isolateAllCollectors } from './helpers.js';
 
 let home: string;
@@ -52,6 +54,29 @@ describe('omem doctor', () => {
     }
     expect(text).toMatch(/warning\(s\)|All checks passed/);
     expect(code).toBe(0); // 缺可选来源不是错误
+  });
+
+  it('flags a document citing a session that is not on disk (S2 视图体检)', async () => {
+    const idx = new OmemIndex(home);
+    try {
+      commitEntry(home, defaultConfig(), idx, {
+        topic: 'ghost-doc',
+        content: '这条结论引用了一个从未采集过的会话',
+        type: 'fact',
+        domain: 'coding',
+        tags: [],
+        source: 'llm',
+        confidence: 0.55,
+        session_id: 'ghost-1',
+      });
+    } finally {
+      idx.close();
+    }
+
+    await cmdDoctor({ _: [], flags: {} });
+    const text = logs.join('\n');
+    expect(text).toContain('dangling reference');
+    expect(text).toContain('ghost-1');
   });
 
   it('--strict still exits 0 when there is no error-level problem', async () => {

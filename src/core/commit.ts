@@ -11,10 +11,9 @@ import { findByTopic, writeEntry } from './store.js';
 import { contentHash, sha256hex } from './util.js';
 import { redactSecrets } from './redact.js';
 import { currentProfile, isCodeHeavy } from './profile.js';
-import { generateMemoryIndex } from './lifecycle.js';
 import { appendLog } from './log.js';
 import { inferDomain } from '../process/rules.js';
-import { refreshProcessGuide } from '../process/guide.js';
+import { refreshViews } from '../process/guide.js';
 import { commitLocal } from '../sync/git.js';
 import { runSnapshot } from './snapshot.js';
 
@@ -415,14 +414,22 @@ function overflowPreview(chars: string[], limit: number): string {
 }
 
 /**
- * 重写 PROCESS.md。清单是派生物，刷不动不该让已经落盘的记忆变成失败——
+ * 写入成功后的视图刷新。两个视图都是派生物，刷不动不该让已经落盘的记忆变成失败——
  * 记忆已经写好了，丢掉它才是真的损失。所以这里吞掉异常，只记日志。
+ *
+ * 收在一个 try 里也顺带修掉一个不对称：此前热层重建没有异常保护，磁盘满时会在
+ * 「文件已写、索引没刷」的中间态上报失败，调用方以为整笔没写。
  */
-function refreshGuide(home: string, index: OmemIndex, config?: OmemConfig): void {
+function refreshViewsSafely(
+  home: string,
+  index: OmemIndex,
+  config: OmemConfig | undefined,
+  opts: { index?: boolean; guide?: boolean },
+): void {
   try {
-    refreshProcessGuide(home, index, config);
+    refreshViews(home, index, config, opts);
   } catch (err) {
-    appendLog(home, 'commit', { status: 'written', guide_refresh_failed: (err as Error).message });
+    appendLog(home, 'commit', { status: 'written', view_refresh_failed: (err as Error).message });
   }
 }
 
@@ -495,11 +502,9 @@ function rescoreOnDedup(
   const written = writeEntry(home, loc.entry);
   if (loc.path !== written.path) rmSync(loc.path, { force: true });
   index.upsert(loc.entry, written.path, written.content);
-  if (opts.refreshIndex !== false) generateMemoryIndex(home, index);
   // 补分同样会改写 session_id / source_sessions，而 PROCESS.md 的待办判据正是这两个
-  // 字段（guide.ts: absorbedSessionIds）。不重算的话，刚被吸收的会话会留在待办里，
-  // Agent 下次读清单会重复处理——与 written 路径共用同一个吞异常的刷新函数。
-  if (opts.refreshGuide !== false) refreshGuide(home, index, config);
+  // 字段（guide.ts: absorbedSessionIds）。不重算的话，刚被吸收的会话会留在待办里。
+  refreshViewsSafely(home, index, config, { index: opts.refreshIndex !== false, guide: opts.refreshGuide !== false });
   logOutcome(home, 'deduped', {
     topic: dup.topic,
     source: input.source,
@@ -569,9 +574,8 @@ function referenceOnDedup(
   const written = writeEntry(home, loc.entry);
   if (loc.path !== written.path) rmSync(loc.path, { force: true });
   index.upsert(loc.entry, written.path, written.content);
-  if (opts.refreshIndex !== false) generateMemoryIndex(home, index);
   // 清单的待办判据读的正是 source_sessions，与补分路径同一套刷新语义。
-  if (opts.refreshGuide !== false) refreshGuide(home, index, config);
+  refreshViewsSafely(home, index, config, { index: opts.refreshIndex !== false, guide: opts.refreshGuide !== false });
   logOutcome(home, 'deduped', {
     topic: dup.topic,
     source: input.source,
@@ -807,10 +811,9 @@ export function commitEntry(
   // 否则同一 topic 会在磁盘上留下两份，"一个主题一份活文档"就不成立了。
   if (existingLoc && existingLoc.path !== written.path) rmSync(existingLoc.path, { force: true });
   index.upsert(entry, written.path, written.content);
-  if (opts.refreshIndex !== false) generateMemoryIndex(home, index);
   // 吸收了会话就要把 PROCESS.md 里的待办减掉。save_memory 走 MCP，不经过
   // omem sync，清单原本只会在采集路径上重算——Agent 会读到已吸收的旧待办。
-  if (opts.refreshGuide !== false) refreshGuide(home, index, config);
+  refreshViewsSafely(home, index, config, { index: opts.refreshIndex !== false, guide: opts.refreshGuide !== false });
   logOutcome(home, 'written', {
     topic,
     updated: Boolean(existingFm),
