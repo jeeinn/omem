@@ -15,6 +15,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
 ### 变更
 
 - **视图刷新只有一个入口**：`redact` 删除文档、MCP catch-up 发现外部改动之后，待办清单会一起重算——此前只重建 `MEMORY-INDEX.md`，被删文档引用的会话要等到下一次 `sync` / `process` 才回到待办。`omem doctor` 新增 `Views` 检查，直接报出「文档引用但磁盘上没有的会话」与「队列已判完成却没有任何文档引用的会话」（比集合，不比时间戳）。清单降级日志改为**只在级别变化时**记一条（状态存 `logs/guide-state.json`）：常驻满预算的库不再每轮 sync/process 都写一条。另加一条 `Derived` 检查：`.gitignore` 里的派生视图若仍被跟踪（历史遗留），报出它并给出一行修复命令——不自动改数据仓索引。
@@ -24,6 +26,13 @@
 - **空格多词查询改为部分匹配**：`健康 膝盖` 这类查询先找同时含全部词的文档；没有时按命中词数返回部分匹配，并标明 partial。全词命中仍然排他。会话检索对 CLI / MCP 同样放宽；置信度印证仍是严格 AND。
 - **项目指纹与 topic 复用**：Cursor / Grok Build 的会话从目录名反解 cwd，再按 git remote 计算项目指纹（本机路径仍是 `~/.cursor/projects`）。DeepSeek 有 cwd 时同样走这套指纹，不再把路径字符串本身当项目 id。`omem process` 只把本项目的活文档全文交给模型；其他项目只给名字，并且禁止复用。没有项目指纹的会话不看这份词表。不升 `API_PROMPT_VERSION`，已经加工过的会话不会因此重跑；代价是存量 topic 名字不会被这次改动重新收敛，只能靠后续加工自然对齐。
 - **当场记住与会话整理拆开**：`save_memory` 与 `omem add` 相同（topic + 正文，`source=manual`，置信度 0.9），不再接收 `session_id` / `evidence`，也不把当前对话标成已吸收。已采集会话写成活文档只推荐 `omem process`。抽取提示允许结论来自助手回复，引文仍必须是用户原句，对不上仍是 0.35。
+
+### 升级注意
+
+- **`save_memory` 不再吸收会话**：`session_id` / `evidence` 仍被接受但会忽略，回执里会说明；已采集的会话改用 `omem process` 整理。依赖旧行为的 Agent 提示词需要同步。
+- **`PROCESS.md` 的待办口径变了**：`api_state` 已记 `ok` 的会话不再算待办，清单会立刻变短（本机库 −2 条）；这不是丢会话，是两套判据合并。
+- **`MEMORY-INDEX.md` 格式变了**：去掉生成时间戳，时效列改绝对日期；升级后第一次运行会整篇改写一次，之后只在内容变化时写。
+- **`omem process` 会漏掉跨项目撞名的结论**：这类条目现在单独计数（`foreign_skipped`）并给出出路，不再只留一行日志。
 
 ## [0.6.0] - 2026-11-23
 
@@ -201,7 +210,8 @@ npm `latest` 此前停在 `0.1.0-beta.8`；`v0.2.0-beta.1` 只存在于 git tag�
 
 > 更早的 `0.1.0-beta.3` – `0.1.0-beta.7` 为快速迭代期，未留档逐版发布说明；变更明细见对应 git tag。
 
-[Unreleased]: https://github.com/jeeinn/omem/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/jeeinn/omem/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/jeeinn/omem/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jeeinn/omem/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jeeinn/omem/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jeeinn/omem/compare/v0.3.2...v0.4.0

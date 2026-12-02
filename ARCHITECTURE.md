@@ -88,10 +88,10 @@ flowchart TB
 
 | 层 | 代码 | 职责 |
 | --- | --- | --- |
-| 入口 | `src/cli.ts`、`src/mcp/` | 命令分发；stdio MCP，默认只有 `search_memory` / `save_memory` |
+| 入口 | `src/cli.ts`、`src/mcp/` | 命令分发；stdio MCP，默认只有 `search_memory` / `save_memory` / `omem_status`（只读诊断） |
 | 采集 | `src/collect/` | 只读扫描 9 个平台的会话目录，转成统一会话 |
 | 采集注册表 | `src/collect/registry.ts` | 采集器 id、config 字段、隔离 env 的唯一真相源 |
-| 加工 | `src/process/` | `omem sync` 只落原文并写 `PROCESS.md`；`omem process`（`runApiProcess`）才调用模型 |
+| 加工 | `src/process/` | `omem sync` 只落原文并写 `PROCESS.md`；`omem process`（`runApiProcess`）才调用模型。词表与全文注入来自 `process/topics.ts` 的单一快照；跨项目撞名硬跳过并单独计数 |
 | 存储与索引 | `src/core/` | Markdown 读写、脱敏、置信度、内存派生索引 |
 | 审阅界面 | `src/web/` | `omem review --ui` 的本地页面与 HTTP 服务：只绑 127.0.0.1、一次性 token |
 | 备份 | `src/sync/` | `SyncBackend`；本版只实现 GitBackend |
@@ -128,6 +128,7 @@ SQLite 在 v0.2 被删掉了（重构方案 D3）。理由是它带来的负担�
 | 活文档行（`Map<topic, row>`） | 每次启动 / 每次调用 | 每个文件一次 `stat`（实测 1100 文件 ≈ 131 ms） |
 | 活文档正文 | 命中后才读 | 只读命中的那几条 |
 | 会话槽位 | `sync` / `search --sessions` / `verify` 才构建 | 只索引 `## user` 证据域（实测 2.1 MB 全量扫描 ≈ 1.4 ms） |
+| 待办清单（`pendingTopics`） | `sync` / `process` / 写入后刷新 / MCP 对账 | 读全部会话的用户摘要与自动化信号（实测 1,255 会话 ≈ 2.8 s） |
 
 会话**只索引 `## user` 段**：助手的回答不能当证据，也不该出现在检索结果里。一条只命中助手段的会话等于「检索不到」——比给一条空摘录更诚实。
 
@@ -147,9 +148,10 @@ flowchart LR
   D --> E[内存会话槽位]
   E --> F["PROCESS.md 列出未吸收会话"]
   F --> G[宿主 Agent 读 PROCESS.md]
-  G --> H["save_memory 或 omem add"]
-  I["可选 omem process"] --> H
-  H --> J["knowledge/domain/topic.md"]
+  G --> I["omem process（API 档，需模型）"]
+  G --> H["omem add（手工落一条）"]
+  I --> J["knowledge/domain/topic.md"]
+  H --> J
   J --> K[内存活文档行]
   J --> F
   K --> M[omem search / search_memory]
@@ -162,12 +164,18 @@ flowchart LR
 
 冲突不自动合并：`omem backup` 遇到冲突时保留本地版，远端版另存 `.conflict.md`。
 
-`PROCESS.md` 有两条刷新路径：采集路径（`omem sync`）和写入路径（`save_memory` / `omem add` 落盘成功后立即重算）。写入路径这一条是必需的——MCP 的 `save_memory` 不经过 `omem sync`，若只在采集路径刷新，Agent 读到的待办清单会一直包含已吸收的会话。清单是派生物，刷失败不影响已经落盘的记忆（错误只记日志）。批量加工路径（API 档）传 `refreshGuide: false`，整轮结束时统一刷新一次。
+`PROCESS.md` 与 `MEMORY-INDEX.md` 都是派生物，刷新只有**一个入口**：`refreshViews(home, index, config)`（`process/guide.ts`），默认两半都重建，调用方只说明哪一半要刷。接入点：`commitEntry` 的三条落盘路径（写入、补分、去重补记引用）、`redact` 的两个分支、MCP 的工具调用对账与启动对账。写入路径这一条是必需的——MCP 不经过 `omem sync`，若只在采集路径刷新，Agent 读到的待办会一直包含已吸收的会话。两半都吞掉刷新失败（错误只记日志）：记忆已经落盘，丢掉它才是真损失。批量加工传 `refreshIndex` / `refreshGuide` 为 `false`，整轮结束时统一刷新一次。
+
+待办判据与加工队列**共用一份账**（`classifySession`）：会话被某份文档引用、被 `skip.json` 跳过、或队列已判定加工完成（`api_state: ok` 且内容哈希与 prompt 版本都匹配），三者任一成立就不进待办。只看文档引用会让「加工完成但没记引用」的会话永久挂在待办里（实测 38 条里有 2 条）；反向的缺口由 `referenceOnDedup` 补上——自动抽取路径去重命中时把 `session_id` 追加进 `source_sessions`，正文、分数、证据都不动。
 
 `PROCESS.md` 分两段（重构方案 A-6）：
 
 - `## Projects` —— 要干的活：待吸收会话按**项目指纹**分组（组标题是 `### <项目指纹>`）。项目指纹不是 topic 名。
 - `## Topics` —— 词表：所有活文档的主题名，外加它来自哪个项目。Agent 复用这里的名字就是覆盖同一份文档，而不是为同一主题再开一份。
+
+两个视图都受**字节预算**约束：`PROCESS.md` 约 45 KB（超出时按 `full → compact → names` 逐级降级，并标明省略了多少），`MEMORY-INDEX.md` 80 行。降级只在**级别变化**时写一条 `guide` 日志（当前级别存 `logs/guide-state.json`）——长期顶满预算的库不会每轮都留一条心跳。`omem doctor` 把两类不一致直接报出来：`Views`（文档引用的会话在磁盘上不存在，或队列判完成却没人引用）与 `Derived`（`.gitignore` 声明过的派生视图仍被跟踪，忽略规则只对未跟踪文件生效）。
+
+`MEMORY-INDEX.md` 不带生成时间戳，时效列是绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），渲染结果与磁盘一致时**不写盘**：这份文件每次重建都会进自动提交，时间戳和相对时间会把历史切成一堆无意义的 diff。相对表述只出现在当场输出里（`omem search` / `omem review` / MCP 回执）。
 
 写入结论的路径（`save_memory` / `omem add`）默认各留**一笔本地提交**（`[process] auto_commit = "session"`，可设 `off` 关闭）；`omem sync` 一轮 run 一笔。`omem backup` 才负责推送远端，并在拉取前把未提交改动收成一次提交。仅有本地提交不等于已同步到远端。
 
@@ -245,11 +253,11 @@ MCP 侧**没有盖章通道**（重构方案 A-5）：`save_memory` 不接受 `c
 ├── sessions/<agent>/<id>.md  # 原文，入库
 ├── knowledge/<domain>/<topic>.md
 ├── archive/<domain>/<topic>.md   # 归档，仍在仓库里
-├── PROCESS.md                # 派生，不入库
-├── MEMORY-INDEX.md           # 派生视图
+├── PROCESS.md                # 派生，不入库；按 45 KB 预算降级渲染
+├── MEMORY-INDEX.md           # 派生视图；内容不变不重写
 ├── skip.json                 # 被判定无价值的会话台账
 ├── snapshots/<日期>/         # 不入库，滚动保留 7 份
-└── logs/                     # 不入库
+└── logs/                     # 不入库（含 guide-state.json：清单位于哪一级降级）
 ```
 
 外部改了 Markdown（例如用 Obsidian）之后，下次打开索引会按文件内容哈希把改动吸回内存视图。`omem verify` 会重建整个视图、重渲染 `MEMORY-INDEX.md`，并**用账本重算每条自动分的条目、与落盘值比对**——只报告差异，不改写文件（自动改写会在每次 verify 时抖动 git 历史，而且「谁该赢」不是机器能判的）。
