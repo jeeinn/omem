@@ -13,7 +13,7 @@
 | M3 | S2 刷新入口 | 未开始 | — |
 | M4 | S4 可见性 + S6 文档收口 | 未开始 | — |
 
-**已知红项（与 S1 无关，已用基线代码对照确认）**：`tests/mcp-probe.mjs` 的四个补分检查在 `f754d0e` 基线上同样失败——PR#5 把 `save_memory` 收窄为「topic + content」之后，探针仍传 `session_id` / `evidence`，于是 0.35 基线那条永远对不上。建议单独一次提交修正（改走 CLI 路径，或删掉并注明该行为已由 `dedup-rescore.test.ts` 覆盖），不要混进 S1。
+**已知红项（与 S1 无关，已用基线代码对照确认）**：`tests/mcp-probe.mjs` 的四个补分检查在 `f754d0e` 基线上同样失败——PR#5 把 `save_memory` 收窄为「topic + content」之后，探针仍传 `session_id` / `evidence`，于是 0.35 基线那条永远对不上。补分边界仍由 `dedup-rescore.test.ts` 覆盖；探针改为断言显式记住写入 0.9 且不吸收会话，单独提交，不混进 S1。
 
 ## 0. 结论先行
 
