@@ -1,8 +1,9 @@
 // 活文档语义测试（档 3 文档 §7）：证据锚定、自动 supersede、topic 同一性、增量合并。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { files } from '../../src/core/paths.js';
 import { OmemIndex } from '../../src/core/index.js';
 import { defaultConfig, saveConfig } from '../../src/core/config.js';
 import type { OmemConfig } from '../../src/core/config.js';
@@ -340,6 +341,27 @@ describe('pipeline: 活文档提交（§7.3/§7.4 + O1）', () => {
     const hit = page.rows.find((h) => h.topic === first.entry.fm.topic);
     expect(hit).toBeDefined();
     expect(page.relaxed).toBe(true);
+  });
+
+  it('S1: 没有产出文档的运行不重写 MEMORY-INDEX（不产生空转提交）', async () => {
+    seedSession('s1', '## user\nplease deploy the new release thanks\n\n## assistant\nok', '2026-10-20T10:05:00.000Z');
+    index.catchUp();
+    const stub = await startStub(() => docReply([
+      { topic: 'release-doc', content: 'conclusion text', type: 'fact', domain: 'coding', evidence: ['please deploy the new release thanks'], tags: [] },
+    ]));
+    await runPipelineAsync(home, cfgFor(stub.base), index, {});
+    const path = files.memoryIndex(home);
+    const before = readFileSync(path, 'utf8');
+    const mtime = statSync(path).mtimeMs;
+
+    // 第二轮：模型返回 0 份，热层没有任何内容需要反映
+    seedSession('s2', '## user\nnothing durable in this one at all\n\n## assistant\nok', '2026-10-21T10:05:00.000Z');
+    index.catchUp();
+    const second = await runPipelineAsync(home, cfgFor(stub.base), index, { sessionId: 's2' });
+
+    expect(second.written).toHaveLength(0);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(statSync(path).mtimeMs).toBe(mtime);
   });
 
   it('V28: slug variant (case/space) reuses the existing topic, no new doc', async () => {

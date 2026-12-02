@@ -2,6 +2,7 @@
 // 核心原则：永不自动删除。原地更新（D1-B′）> reconfirmation（轻量）> decay（V0.1 不做）。
 // 更新即重写同一份文件，版本由 git 承担——不再有 supersede 状态机。
 import { files } from './paths.js';
+import { readFileSync } from 'node:fs';
 import type { OmemIndex } from './index.js';
 import type { Located } from './store.js';
 import { findTopicIndexed, listEntries, moveToArchive, updateTopic } from './store.js';
@@ -291,7 +292,7 @@ export function generateMemoryIndex(home: string, index: OmemIndex): { path: str
   const lines: string[] = [
     '# MEMORY-INDEX (omem hot layer · auto-generated, do not edit)',
     '',
-    `> Generated ${nowIso()} · active ${active.length} / stale ${staleCount} / archived ${archivedCount}`,
+    `> active ${active.length} / stale ${staleCount} / archived ${archivedCount}`,
     '> This file is a derived view; use `omem search "<query>"` or MCP search_memory for details.',
     '',
   ];
@@ -301,13 +302,40 @@ export function generateMemoryIndex(home: string, index: OmemIndex): { path: str
     const fm = loc.entry.fm;
     const title = truncate(deriveTitle(loc.entry.body), 50);
     const tags = ['#' + fm.type, '#' + fm.domain, ...(fm.topic ? [`topic:${fm.topic}`] : []), ...fm.tags.map((t) => '#' + t)].join(' ');
-    lines.push(`- [${(fm.created || '').slice(0, 10)}] ${title} ${formatStaleness(fm)} · ${tags} · \`${fm.topic}\``);
+    lines.push(`- [${(fm.created || '').slice(0, 10)}] ${title} ${indexStaleness(fm)} · ${tags} · \`${fm.topic}\``);
   }
   if (active.length > budget) {
     lines.push(`- …${active.length - budget} more not shown (use omem search for the long tail)`);
   }
   lines.push('');
   const path = files.memoryIndex(home);
-  atomicWrite(path, lines.join('\n'));
+  const text = lines.join('\n');
+  // 内容一致就不落盘：mtime 与写台账都会喂给 git 自动提交，无条件重写会让「什么都没发生」
+  // 也产生一笔提交（bd24934：process 写了 0 份文档，却整篇 36+/36− 重写）。
+  if (!hasSameContent(path, text)) atomicWrite(path, text);
   return { path, lines: lines.length, total: active.length };
+}
+
+/**
+ * MEMORY-INDEX 专用的时效标注：**绝对日期**，且只区分「过目过 / 没看过」。
+ *
+ * 不能复用 `formatStaleness`：它用 `relTime`，同一份数据隔一天就是新文本，于是空转也整篇重写。
+ * 相对表述与 stale / archived 的措辞只留给当场输出（search / review / MCP）——本文件只列
+ * active 条目（见上面的 filter），那两种状态在这里根本渲染不到。
+ */
+function indexStaleness(fm: Frontmatter): string {
+  if (fm.confirmations > 0) {
+    const at = (fm.last_confirmed || '').slice(0, 10);
+    return at ? `— reviewed ${at}` : '— reviewed';
+  }
+  return '— not reviewed';
+}
+
+/** 读一遍判断内容是否一致；读不到（首次生成 / 被删除）就当不一致。 */
+function hasSameContent(path: string, text: string): boolean {
+  try {
+    return readFileSync(path, 'utf8') === text;
+  } catch {
+    return false;
+  }
 }

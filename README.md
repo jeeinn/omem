@@ -9,7 +9,7 @@ omem 是本地的个人 AI 记忆层：一条记忆一个 Markdown 文件，没�
 - Markdown 是事实源，Obsidian 里改完，下次访问会吸回索引
 - `omem backup` 用 git 做备份和跨机器同步；冲突只报告，不自动合并
 - 不自动删除。硬删只有 `omem redact`
-- **可逆遗忘**：`omem review --gc` 只把长期未过目的条目标 `stale`，检索时按 `×0.5` 降权（`search.ts:84,99`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或人工过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。MCP 命中行、CLI 检索、`review`、`MEMORY-INDEX.md` 都会显示 `not reviewed (cooled)`（`formatStaleness`）。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
+- **可逆遗忘**：`omem review --gc` 只把长期未过目的条目标 `stale`，检索时按 `×0.5` 降权（`search.ts:84,99`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或人工过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。MCP 命中行、CLI 检索与 `review` 都会显示 `not reviewed (cooled)`（`formatStaleness`）；`MEMORY-INDEX.md` 只列 active 条目，时效列用绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），内容没变就不重写，避免每次重建把整篇 diff 带进 git 历史。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
 - MCP 默认暴露 `search_memory` / `save_memory` / `omem_status`（只读诊断：版本、存储路径、计数、采集器健康）
 
 分层、数据流和目录见 [技术架构](./ARCHITECTURE.md)。文档索引（Current vs Archive）见 [`docs/README.md`](./docs/README.md)；版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。

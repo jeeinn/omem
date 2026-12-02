@@ -17,6 +17,7 @@
 
 ### 变更
 
+- **热层不再随每次重建整篇改写**：`MEMORY-INDEX.md` 去掉生成时间戳，时效列改为绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），并且渲染结果与磁盘一致时不写盘。此前一次「写了 0 份文档」的 `omem process` 也会产生整篇 diff（36+/36−），git 历史被时间戳和相对时间切碎。相对表述只保留在 `omem search` / `omem review` / MCP 的当场输出里。
 - **空格多词查询改为部分匹配**：`健康 膝盖` 这类查询先找同时含全部词的文档；没有时按命中词数返回部分匹配，并标明 partial。全词命中仍然排他。会话检索对 CLI / MCP 同样放宽；置信度印证仍是严格 AND。
 - **项目指纹与 topic 复用**：Cursor / Grok Build 的会话从目录名反解 cwd，再按 git remote 计算项目指纹（本机路径仍是 `~/.cursor/projects`）。DeepSeek 有 cwd 时同样走这套指纹，不再把路径字符串本身当项目 id。`omem process` 只把本项目的活文档全文交给模型；其他项目只给名字，并且禁止复用。没有项目指纹的会话不看这份词表。不升 `API_PROMPT_VERSION`，已经加工过的会话不会因此重跑。
 - **当场记住与会话整理拆开**：`save_memory` 与 `omem add` 相同（topic + 正文，`source=manual`，置信度 0.9），不再接收 `session_id` / `evidence`，也不把当前对话标成已吸收。已采集会话写成活文档只推荐 `omem process`。抽取提示允许结论来自助手回复，引文仍必须是用户原句，对不上仍是 0.35。
