@@ -50,8 +50,7 @@ export function runSummaryLines(report: RunReport, dryRun: boolean, verbose = fa
   else if (topics + unassigned > 0) {
     // 按当前水位给一条真能跑的命令：只说「drain the queue」等于让用户自己猜批量大小。
     const batch = Math.max(1, Math.min(10, waitingSessions > 0 ? waitingSessions : topics));
-    lines.push('  Read PROCESS.md, then save conclusions with save_memory or omem add.');
-    lines.push(`  omem process --limit ${batch}          drain a first batch from the API queue`);
+    lines.push(`  omem process --limit ${batch}          distill this batch into living documents`);
     lines.push('  omem review --pending              list candidates that still have no evidence');
     lines.push('  omem search "<query>"');
   } else {
@@ -95,7 +94,7 @@ export async function cmdRun(args: ParsedArgs): Promise<number> {
   }
   const tierArg = flagStr(args.flags, 'tier');
   if (tierArg === 'rules') {
-    throw new UsageError('Rule extraction (--tier rules) has been removed. omem sync only ingests transcripts. Write conclusions with save_memory or omem add.');
+    throw new UsageError('Rule extraction (--tier rules) has been removed. omem sync only ingests transcripts. Distill them with omem process.');
   }
   if (tierArg && !['agent', 'api'].includes(tierArg)) {
     throw new UsageError(`Unknown --tier: ${tierArg} (supported: agent / api). Prefer omem process for the API queue.`);

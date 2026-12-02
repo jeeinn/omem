@@ -270,9 +270,7 @@ describe('mcp: handleTool', () => {
     expect(readFileSync(row.path, 'utf8')).not.toContain('abc123def456');
   });
 
-  it('save_memory infers the project from the absorbed session when not given', async () => {
-    // project 决定这条结论归到哪个分组。没显式给就从被吸收的会话推断——
-    // 缺了它，PROCESS.md 无法把文档挂回分组（docId 会变空）。
+  it('save_memory does not infer a project or absorb a session', async () => {
     const sessId = 'sess-proj-1';
     const dir = join(home, 'sessions', 'cursor');
     mkdirSync(dir, { recursive: true });
@@ -294,14 +292,18 @@ describe('mcp: handleTool', () => {
         '',
       ].join('\n'),
     );
-    await handleTool('save_memory', {
-      content: '从会话推断出分组归属的结论',
+    const r = await handleTool('save_memory', {
+      content: '当场记住，不引用尚未对齐的会话',
       topic: 'a-topic',
       session_id: sessId,
     }, ctx);
+    expect(textOf(r)).toContain('does not absorb sessions');
     const row = ({ path: index.rows()[0]?.row.path });
     const entry = readEntryFile(row.path)!;
-    expect(entry.fm.project).toBe('proj-inferred');
+    expect(entry.fm.project).toBeUndefined();
+    expect(entry.fm.session_id).toBeUndefined();
+    expect(entry.fm.confidence).toBe(0.9);
+    expect(entry.fm.source).toBe('manual');
   });
 
   it('save_memory keeps an explicitly given project', async () => {
@@ -354,75 +356,32 @@ describe('mcp: handleTool', () => {
     expect(r.isError).toBe(true);
   });
 
-  it('save_memory exposes source_sessions + evidence as array fields', () => {
+  it('save_memory schema has no session absorption fields', () => {
     const save = buildTools({}).find((t) => t.name === 'save_memory')!;
     const props = (save.inputSchema as { properties: Record<string, unknown> }).properties;
-    expect(props.source_sessions).toBeDefined();
-    expect((props.source_sessions as any).type).toBe('array');
-    expect(props.evidence).toBeDefined();
-    expect((props.evidence as any).type).toBe('array');
+    expect(props.session_id).toBeUndefined();
+    expect(props.source_sessions).toBeUndefined();
+    expect(props.evidence).toBeUndefined();
+    expect(props.topic).toBeDefined();
+    expect(props.content).toBeDefined();
   });
 
-  it('save_memory absorbs multiple sessions + evidence in one write', async () => {
-    // Session D: pre-existing corroborator from an earlier conversation
-    const sessD = 'sess-prior-corroborator';
-    // Sessions A, B, C: being absorbed in THIS write call
-    const sessA = 'sess-multi-a';
-    const sessB = 'sess-multi-b';
-    const sessC = 'sess-multi-c';
-    const dir = join(home, 'sessions', 'cursor');
-    mkdirSync(dir, { recursive: true });
-    // 印证按「用户输入」去重：sessD 必须与被引用的 sessA 说的是不同的话，才算独立来源。
-    const sessions = [
-      [sessD, 'proj-old', '上次也说过一次：部署流程必须通过 CI/CD 验证'],
-      [sessA, 'proj-X', '部署流程必须通过 CI/CD 验证'],
-      [sessB, 'proj-X', '补充一下，部署流程必须通过 CI/CD 验证'],
-      [sessC, 'proj-Y', '再确认一遍，部署流程必须通过 CI/CD 验证'],
-    ] as const;
-    for (const [sid, proj, userText] of sessions) {
-      writeFileSync(
-        join(dir, `${sid}.md`),
-        [
-          '---',
-          'agent: cursor',
-          `session_id: ${sid}`,
-          `project: ${proj}`,
-          'started: 2026-10-16T00:00:00.000Z',
-          'ended: 2026-10-16T00:00:00.000Z',
-          'messages: 1',
-          `content_hash: ${sid}`,
-          '---',
-          '',
-          '## user',
-          userText,
-          '',
-        ].join('\n'),
-      );
-    }
-    // Rebuild FTS so searchSessions finds corroborating sessions
-    index.rebuild();
-
+  it('save_memory ignores session absorption fields and writes confidence 0.9', async () => {
     const r = await handleTool('save_memory', {
       content: '部署流程结论汇总',
       topic: 'deploy-flow',
-      session_id: sessA,
-      source_sessions: [sessB, sessC],
+      session_id: 'sess-multi-a',
+      source_sessions: ['sess-multi-b'],
       evidence: ['部署流程必须通过 CI/CD 验证'],
     }, ctx);
     const text = textOf(r);
-    expect(text).toContain('Saved');
-    // Corroboration from pre-existing session D boosts confidence
-    expect(text).toMatch(/confidence 0\.[6-9]/);
-
-    const row = ({ path: index.rows()[0]?.row.path });
-    const entry = readEntryFile(row.path)!;
-    // Additional source sessions tracked
-    expect(entry.fm.source_sessions).toContain(sessB);
-    expect(entry.fm.source_sessions).toContain(sessC);
-    expect(entry.fm.session_id).toBe(sessA);
-    // Evidence actually persisted in frontmatter (not empty array)
-    expect(Array.isArray(entry.fm.evidence)).toBe(true);
-    expect((entry.fm.evidence as string[]).length).toBeGreaterThanOrEqual(1);
+    expect(text).toContain('confidence 0.9');
+    expect(text).toContain('does not absorb sessions');
+    const entry = readEntryFile(index.rows()[0].row.path)!;
+    expect(entry.fm.session_id).toBeUndefined();
+    expect(entry.fm.source_sessions).toEqual([]);
+    expect(entry.fm.evidence).toEqual([]);
+    expect(entry.fm.confidence).toBe(0.9);
   });
 
   it('save_memory keeps an empty evidence array when none provided', async () => {

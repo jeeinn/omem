@@ -148,7 +148,7 @@ describe('排序与可配 batch', () => {
     const text = renderGuide(topics, remaining, [], [], { sessions: counts.sessions, shownSessions: counts.shownSessions });
     expect(text).toContain('1 group(s) / 3 session(s) shown');
     expect(text).toContain('2 group(s) and 3 session(s) still unabsorbed');
-    expect(text).toContain('the agent distills via save_memory');
+    expect(text).toContain('distill them with `omem process`');
     expect(text).not.toContain('left for the next');
   });
 });

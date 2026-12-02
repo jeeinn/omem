@@ -97,7 +97,7 @@ CodeBuddy 的 MCP 配置在 `~/.codebuddy/mcp.json`（中文版 `~/.codebuddycn/
 
 MCP 侧三个容易踩空的点，现在都在协议里给出了：
 
-- `initialize` 会返回 `instructions`（含 `PROCESS.md` 绝对路径与写回循环），所以 `save_memory` 描述里「先读 instructions 拿路径」这句真的能兑现，不再只依赖额外的导出命令。
+- `initialize` 会返回 `instructions`。当场「记住」用 `save_memory`（与 `omem add` 相同：topic + 正文，置信度 0.9，不引用尚未采集的当前对话）。已采集的会话整理成活文档只走 `omem process`。
 - `search_memory` 支持 `topic` 与 `status`。空格多词先找同一篇里含全部词的文档；没有这样的篇时按命中词数返回部分匹配，并标明 partial。只给 `topic` 就返回该主题的活文档（topic 本身就是句柄）。`as_of` 走只读历史视图——传 ISO 时间戳、`HEAD~N` 或 commit sha，检索的是那个时点提交进 git 的 Markdown，命中行带当时的正文与证据；`path` 是 `rev:path` 形式的 git 对象引用，磁盘上不存在，`revision` 是 `snapshot:<sha>`，**不能**当 `expected_revision` 写回。非 git 数据仓报后端不可用。CLI 对应 `omem search <query> --as-of <...>`。搜会话只认 `## user` 段——助手的回答不是证据，也不该被检索到。
 - `top_k` 声明并夹取在 1-20（省略时用 `config.toml` 的 `search.top_k`，它可配到 50）；响应固定给 `matched M · showing N`，能看出还有多少没返回。
 
@@ -147,7 +147,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 
 ## 结论从哪来
 
-默认不调用模型。`omem sync` 只把原文放进 `sessions/`，并在 `PROCESS.md` 里列出还没写进活文档的会话。Agent 读这份文件，用 `save_memory` 或 `omem add --topic` 写回。写同一个 topic 就是覆盖同一份文件，不需要额外的 id。
+默认不调用模型。`omem sync` 只把原文放进 `sessions/`，并在 `PROCESS.md` 里列出还没整理的会话。把这些会话写成活文档用 `omem process`（需要本机或云端模型）。当前对话里用户明确说「记住」时，`save_memory` 与 `omem add --topic` 相同，直接落一条置信度 0.9 的文档，不等这次对话先被采集。写同一个 topic 就是覆盖同一份文件。
 
 **覆盖可用版本基线做 best-effort 保护**：`search_memory` 的命中带 `revision`（整份 Markdown 全文 sha256 前 32 位，与 `index.hash` 同口径），把它作为 `save_memory(expected_revision=...)` 传回，写入前会重新读盘比对；不一致返回 `stale-revision`，不写盘、不提交、不进 warnings。CLI 侧用 `omem search --detail` 读 revision、`omem add --expected-revision` 传回。校验发生在内容去重与补分**之前**：正文完全相同的重发、以及写入归档/冷却主题，都先过版本与状态校验，不会被「内容已存在」的回执盖过去。**读-比-写之间仍有 TOCTOU 窗口**：这不是跨进程锁，不保证并发写入绝不丢失更新；v0.3 不做文件锁（决策 D3）。
 
@@ -284,7 +284,7 @@ schtasks /Create /TN "omem-collect" /SC MINUTE /MO 30 /F ^
 
 `scripts/collect.sh` 和 `collect.ps1` 只是 `omem sync` 的封装，不进 npm 包。定时任务会重写 `PROCESS.md`；Agent 正在读的那一版可能过期，间隔别短于 30 分钟。采集不写结论。
 
-`PROCESS.md` 也会在每次写入结论后（`save_memory` / `omem add`）立即重算，所以 Agent 读到的一定是最新待办，不会重复处理已吸收的会话。这两类写入会各自留一笔本地 git 提交（`auto_commit = "session"`，默认开；数据仓不是 git 仓库时静默跳过并在回执里说明），`omem backup` 负责推送远端。
+`PROCESS.md` 在 `omem sync`、`omem process`、`omem skip` 时重算，列出尚未由 `omem process` 整理的会话。`save_memory` 不吸收会话，所以不会因为一次当场记住就把尚未采集的对话划出清单。写入仍各留一笔本地 git 提交（`auto_commit = "session"`，默认开；数据仓不是 git 仓库时静默跳过并在回执里说明），`omem backup` 负责推送远端。
 
 ## 开发
 

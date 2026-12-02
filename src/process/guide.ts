@@ -190,14 +190,11 @@ function renderHeader(): string[] {
     '# omem topics waiting for an update',
     '',
     'Each topic has one living document, and the topic is also the document name. Writing to an existing topic overwrites it (git keeps the previous version); do not invent a second name for the same subject.',
-    'Two sections: `## Projects` lists the sessions waiting to be absorbed, grouped by project fingerprint; `## Topics` lists the living documents you may extend. A project fingerprint is not a topic name.',
-    '- Read the session files. Keep short facts, drop the process. Do not invent anything that was not said.',
+    'Two sections: `## Projects` lists sessions not yet distilled, grouped by project fingerprint; `## Topics` lists living documents. A project fingerprint is not a topic name.',
+    '- Distill this list with `omem process` after `omem sync`. Do not absorb these sessions with `save_memory`.',
     `- ${RULE_EVIDENCE}.`,
-    '- Sessions are listed by bare `session_id` (no paths, no collector prefix — the store may live anywhere). Read one with search_memory(scope="sessions", session_id="<id>"): it returns the `## user` text as quotable segments with character offsets. Pass the same bare id as `session_id` when you save, plus the topic shown above — writing to that topic overwrites its document.',
-    '- Sessions sharing one `## user` fingerprint are collapsed into one line as `(same-user-text: N)`. They share **only what the user typed** — the assistant answers differ across the N sessions, so read every copy you intend to distil, or state in the body which answer you relied on.',
+    '- Sessions are listed by bare `session_id`. Copies that share one `## user` fingerprint collapse to `(same-user-text: N)`; assistant answers may still differ.',
     '- Judged no-value? Record it with `omem skip <session-id>` so it leaves this list for good.',
-    '- Organizing this file is not a life event. Do not save this distillation chat as a new topic.',
-    '- After writing, report what you wrote and where it landed (topic, confidence). You cannot record a confirmation — a human review in `omem review` is the only path to 0.9.',
     `- ${RULE_CONFIDENCE}.`,
     '',
   ];
@@ -238,7 +235,7 @@ function buildGuide(
     lines.push(`This batch: ${topics.length} group(s) / ${shownSessions} session(s) shown${hiddenNote}. `);
     const leftSessions = totals ? Math.max(0, totals.sessions - shownSessions) : remaining;
     lines.push(`${remaining} group(s) and ${leftSessions} session(s) still unabsorbed — `);
-    lines.push('the agent distills via save_memory; `omem sync` only collects and re-renders this list.');
+    lines.push('distill them with `omem process`; `omem sync` only collects and re-renders this list.');
     lines.push('');
     // A-6：两段。上面这段是「要干的活」（按项目分组），下面 `## Topics` 是「词表」（可复用的文档名）。
     // 旧版把两者平铺在同一个 `##` 层级里，Agent 于是把项目指纹当成主题名用。
@@ -254,7 +251,7 @@ function buildGuide(
     if (topic.docTopic) {
       const others = (topic.otherTopics ?? []).filter((t) => t !== topic.docTopic);
       const more = others.length > 0
-        ? ` · other living documents in this project: ${others.map((t) => BT + t + BT).join(', ')} — update the one matching the new session`
+        ? ` · other living documents in this project: ${others.map((t) => BT + t + BT).join(', ')}`
         : '';
       lines.push(`- Current document: topic ${BT}${topic.docTopic}${BT}${topic.docTitle ? ` ${topic.docTitle}` : ''}${more}`);
     } else {

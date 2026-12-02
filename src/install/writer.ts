@@ -264,7 +264,7 @@ export function markerSection(): string {
     '- Save a memory: `omem add "<content>" --topic <name>` (the topic is required — it is the document name)',
     '- List the living-document topics: `omem topics list`',
     '- Prefer the MCP tools search_memory / save_memory when available; omem_status reports the server version and collector health.',
-    '- If PROCESS.md lists groups (by project fingerprint) and sessions not yet absorbed, read those files and update the living document with save_memory. A group is not a topic name: pass your own topic. Writing to an existing topic overwrites that document (git keeps the previous version).',
+    '- Explicit remember: `save_memory` with topic + content (same as `omem add`). Past sessions become living documents via `omem process` after `omem sync`, not via save_memory.',
     MARKER_END,
   ].join('\n');
 }

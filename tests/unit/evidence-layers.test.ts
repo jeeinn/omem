@@ -232,8 +232,11 @@ describe('evidence layers', () => {
       topic: 'sql-policy', content: '改成另一句结论', type: 'fact', session_id: 's1',
     }, ctx);
     const text = saved.content.map((c) => c.text).join('\n');
-    expect(text).toContain('evidence_current is now empty');
-    expect(text).toContain('Confidence lowered');
+    expect(text).toContain('confidence 0.9');
+    expect(text).toContain('does not absorb sessions');
+    const written = findByTopic(home, 'sql-policy')!;
+    expect(written.entry.fm.confidence).toBe(0.9);
+    expect(written.entry.fm.session_id).toBeUndefined();
   });
 
   it('verify 标明复算用的是当前层还是旧链', () => {

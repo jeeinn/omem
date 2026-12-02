@@ -8,10 +8,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { OmemIndex } from '../../src/core/index.js';
 import { defaultConfig } from '../../src/core/config.js';
-import { findByTopic } from '../../src/core/store.js';
 import { evidenceUserText, sessionUserHash, userSectionText, writeSessionFile } from '../../src/collect/session-store.js';
 import { searchSessions } from '../../src/core/search.js';
 import { handleTool } from '../../src/mcp/tools.js';
+import { scoreEvidence } from '../../src/process/score.js';
 import { makeHome, cleanupHome } from './helpers.js';
 
 let home: string;
@@ -59,12 +59,10 @@ function addSession(sessionId: string, body: string): void {
   index.catchUp();
 }
 
-async function save(content: string, sessionId: string, evidence: string) {
-  // D1-B′：topic 必填。这组用例只关心 evidence 锚定，名字沿用会话 id 即可。
-  const r = await handleTool('save_memory', { content, topic: `n1-${sessionId}`, session_id: sessionId, evidence }, {
-    home, config: defaultConfig(), index,
-  });
-  return { text: r.content.map((c) => c.text).join('\n'), sc: r.structuredContent as Record<string, any> };
+function save(_content: string, sessionId: string, evidence: string) {
+  // 引文锚定属于 omem process（scoreEvidence），不再走 save_memory。
+  const scored = scoreEvidence(home, { content: _content, sessionId, evidence: [evidence] }, index);
+  return { text: scored.tags.join(' '), sc: { ...scored, topic: `n1-${sessionId}` } };
 }
 
 describe('evidenceUserText: 只剥段首元数据围栏', () => {
@@ -119,12 +117,9 @@ describe('evidenceUserText: 只剥段首元数据围栏', () => {
 describe('N1 回归：元数据围栏不能当证据', () => {
   it('把 ## user 段里的 metadata JSON 当 evidence → 0.35 ungrounded（原文实测 0.55）', async () => {
     addSession('n1-alpha', FENCED_BODY);
-    const { text, sc } = await save('新车上市信息汇总 n1-marker', 'n1-alpha', METADATA_JSON);
+    const { sc } = save('新车上市信息汇总 n1-marker', 'n1-alpha', METADATA_JSON);
     expect(sc.confidence).toBe(0.35);
     expect(sc.tags).toContain('ungrounded');
-    expect(text).toContain('Evidence did not match any ## user section');
-    // 回执与落盘一致（0355873 的护栏）
-    expect(findByTopic(home, sc.topic)!.entry.fm.confidence).toBe(0.35);
   });
 
   it('只引 message_id 的单键片段也拿不到 grounding', async () => {
@@ -143,11 +138,9 @@ describe('N1 回归：元数据围栏不能当证据', () => {
 
   it('正常用户原话仍 0.55（剥离不能误伤真话）', async () => {
     addSession('n1-delta', FENCED_BODY);
-    const { text, sc } = await save('用户原话仍可锚定 n1-delta-marker', 'n1-delta', QUOTE);
+    const { sc } = save('用户原话仍可锚定 n1-delta-marker', 'n1-delta', QUOTE);
     expect(sc.confidence).toBe(0.55);
     expect(sc.tags).not.toContain('ungrounded');
-    expect(text).toContain('Grounded 1/1');
-    expect(findByTopic(home, sc.topic)!.entry.fm.confidence).toBe(0.55);
   });
 });
 
@@ -197,10 +190,9 @@ describe('P0-2：段中围栏也会被剥（真实仓 22 个非段首围栏）',
 
   it('段中围栏的 JSON 当 evidence → 0.35（上一版这里仍是 0.55）', async () => {
     addSession('p02-mid', MID_FENCED);
-    const { text, sc } = await save('段中围栏不能当证据 p02-mid-marker', 'p02-mid', METADATA_JSON);
+    const { sc } = save('段中围栏不能当证据 p02-mid-marker', 'p02-mid', METADATA_JSON);
     expect(sc.confidence).toBe(0.35);
     expect(sc.tags).toContain('ungrounded');
-    expect(text).toContain('Evidence did not match any ## user section');
   });
 
   it('段中围栏之后的真人话仍能锚定 0.55（不误伤）', async () => {

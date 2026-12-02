@@ -493,7 +493,7 @@ function publishGuide(home: string, index: OmemIndex, config: OmemConfig, dryRun
   }
   // 待办清单只写文件。终端由 omem sync 打总结，不把会话路径列出来。
   if (silent) return;
-  report.notes.push('Conclusions are written by the Agent via save_memory / omem add after reading PROCESS.md; omem does not call a model');
+  report.notes.push('Living documents from these sessions come from `omem process` (needs a model). `omem sync` does not call one. `save_memory` is an explicit remember, same as `omem add`.');
 }
 
 // 待办清单的计算实现在 process/guide.ts（core/commit.ts 要用它刷新清单）。

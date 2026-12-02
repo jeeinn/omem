@@ -20,7 +20,6 @@ import { appendLog } from '../core/log.js';
 import { beginWriteJournal, endWriteJournal } from '../core/write-journal.js';
 import { autoCommit, commitEntry, metadataDrift, normalizeTopic, overCapNotice, reactivationNotice, reactivatedNotice, readCurrentRevision, rescoreNotice, scoreDropNotice, staleRevisionNotice, vcsNotice, writeDiffNotice } from '../core/commit.js';
 import { absorbedSessionIds } from '../process/guide.js';
-import { scoreEvidence } from '../process/score.js';
 import { readSessionsById, sessionFilePath, userSegments } from '../collect/session-store.js';
 import { COLLECTOR_IDS, getCollector } from '../collect/collector.js';
 import { existsSync } from 'node:fs';
@@ -203,20 +202,15 @@ export function buildTools(env: NodeJS.ProcessEnv = process.env): ToolDef[] {
       name: 'save_memory',
       title: 'Save memory',
       description:
-        'Remember something across sessions: on an explicit request, and proactively at wrap-up for a stable preference / ' +
-        'decision / environment setup / pitfall.\n\n' +
-        'One topic = one living document; `topic` is required and is also the document name. Writing an existing topic overwrites ' +
-        'it (git keeps the previous version). Reuse a topic from PROCESS.md instead of coining a near-duplicate; do not save ' +
-        'this distilling conversation. Writing to an `archived` or `stale` topic restores it to active — that requires ' +
-        '`reactivate:true`, otherwise the write is refused with `needs_reactivation`.\n\n' +
-        'Ground it when you can: `session_id` is the bare id; `evidence` quotes must be >=12 consecutive characters copied ' +
-        'from a `## user` section (assistant text does not count). An unmatched quote drops confidence to 0.35. `dry_run:true` ' +
-        'previews without writing. Confidence is derived from evidence, never caller-supplied. Types and the full work loop: ' +
-        'see inputSchema and initialize instructions.\n\n' +
-        'Content over the configured maximum is NOT written: the response reports the overflow and the ways forward; nothing ' +
-        'is truncated silently. Identical content is deduped, or `rescored` when new quotes anchor. Each writing call leaves ' +
-        'one local git commit (`vcs`); pushing is `omem backup`. Pass expected_revision from a search hit to guard an ' +
-        'overwrite: a changed file returns stale-revision (best-effort).',
+        'Remember an explicit request in this chat ("remember this"). Same write as `omem add`: topic + content, ' +
+        'confidence 0.9. Do not pass session_id or evidence — this chat is not in sessions/ yet. Past sessions become ' +
+        'living documents only when the user runs `omem process` after `omem sync`.\n\n' +
+        'One topic = one living document; `topic` is required and is the document name. Writing an existing topic overwrites ' +
+        'it (git keeps the previous version). Reuse a topic from search instead of coining a near-duplicate. Writing to an ' +
+        '`archived` or `stale` topic restores it to active — that requires `reactivate:true`, otherwise the write is refused.\n\n' +
+        '`dry_run:true` previews without writing. Content over the configured maximum is NOT written. Identical content is ' +
+        'deduped. Each writing call leaves one local git commit (`vcs`); pushing is `omem backup`. Pass expected_revision ' +
+        'from a search hit to guard an overwrite: a changed file returns stale-revision (best-effort).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -230,25 +224,11 @@ export function buildTools(env: NodeJS.ProcessEnv = process.env): ToolDef[] {
           tags: { type: 'array', items: { type: 'string' } },
           project: {
             type: 'string',
-            description: 'Exact stored project fingerprint (e.g. "local:35651ad7"). Omitted: inferred from the cited session — never invent one.',
+            description: 'Exact stored project fingerprint (e.g. "local:35651ad7"). Omit it rather than inventing one.',
           },
           topic: {
             type: 'string',
-            description: 'Living-document topic, e.g. "knee-rehab". Lowercase with hyphens. One active document per topic; a project may have several entries without a topic.',
-          },
-          session_id: {
-            type: 'string',
-            description: 'Primary session absorbed into this document, as the bare id shown in PROCESS.md (no collector prefix).',
-          },
-          source_sessions: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Additional session ids absorbed into this document (multi-session corroboration). The primary session_id is tracked separately.',
-          },
-          evidence: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'One quote per session, >=12 consecutive characters from a `## user` section. Assistant text does not count.',
+            description: 'Living-document topic, e.g. "knee-rehab". Lowercase with hyphens. Required. One active document per topic.',
           },
           dry_run: { type: 'boolean', description: 'Preview without writing (no entry, index row, or PROCESS.md update).' },
           reactivate: {
@@ -269,7 +249,7 @@ export function buildTools(env: NodeJS.ProcessEnv = process.env): ToolDef[] {
           topic: { type: 'string', description: 'The document name written (or deduped against).' },
           path: { type: 'string', description: 'Absolute path on disk; absent on dry_run.' },
           updated: { type: 'boolean', description: 'true when an existing living document was overwritten.' },
-          confidence: { type: 'number', description: 'Evidence-support score used for ranking, not a probability of being true. Derived from quoted evidence, never caller-controlled.' },
+          confidence: { type: 'number', description: 'Always 0.9 on an explicit save (same as omem add); not a probability, and not caller-controlled.' },
           tags: { type: 'array', items: { type: 'string' } },
           warnings: { type: 'array', items: { type: 'string' } },
           over_cap: {
@@ -805,23 +785,28 @@ async function toolSearch(
 // ── save_memory ──
 
 const SAVE_KEYS = new Set([
-  'content', 'type', 'domain', 'tags', 'project', 'topic', 'session_id',
-  'source_sessions', 'evidence', 'dry_run', 'reactivate', 'expected_revision',
+  'content', 'type', 'domain', 'tags', 'project', 'topic',
+  'dry_run', 'reactivate', 'expected_revision',
 ]);
 
 /** 常见臆造参数的别名提示。固定表足够——参数面只有十余个键。 */
 const ARG_ALIASES: Record<string, string> = {
-  session_ids: 'session_id / source_sessions',
-  sessions: 'source_sessions',
-  session: 'session_id',
+  session_id: '(ignored: save_memory does not absorb sessions; run omem process after omem sync)',
+  source_sessions: '(ignored: save_memory does not absorb sessions; run omem process after omem sync)',
+  evidence: '(ignored: save_memory does not take quotes; omem process anchors evidence)',
+  session_ids: '(ignored: save_memory does not absorb sessions; run omem process after omem sync)',
+  sessions: '(ignored: save_memory does not absorb sessions)',
+  session: '(ignored: save_memory does not absorb sessions)',
   id: 'topic',
   supersedes: '(removed: writing to the same topic overwrites it)',
-  confirm_ids: '(removed: only a human review in `omem review` raises confidence to 0.9)',
+  confirm_ids: '(removed: an explicit save_memory already writes confidence 0.9, same as omem add)',
   kind: 'type',
   text: 'content',
   body: 'content',
-  confidence: '(set automatically from evidence; not caller-controlled)',
+  confidence: '(explicit save_memory is always 0.9, same as omem add)',
 };
+
+const EXPLICIT_CONFIDENCE = 0.9;
 
 function unknownArgNote(args: Record<string, any>): string {
   const unknown = Object.keys(args).filter((k) => !SAVE_KEYS.has(k));
@@ -865,46 +850,17 @@ function toolSave(args: Record<string, any>, ctx: ToolCtx): { text: string; stru
     if (requestedType !== undefined && requestedType !== null && !MEMORY_TYPES.includes(requestedType)) {
       notes.push(`type "${String(requestedType)}" is not one of ${MEMORY_TYPES.join(' / ')}; stored as fact.`);
     }
-    // session_id 允许逗号拼接：模型常把多个会话塞进一个字段。
-    // 拆开而不是整串当一个 id——整串既锚不上证据，也匹配不到待吸收列表。
-    const sessionIds = typeof args.session_id === 'string'
-      ? args.session_id.split(',').map((s) => s.trim()).filter(Boolean)
-      : [];
-    const sessionId = sessionIds[0] ?? '';
-    if (sessionIds.length > 1) {
-      notes.push(`session_id contained ${sessionIds.length} ids; used the first as the primary session and the rest as source_sessions.`);
+    if (args.session_id !== undefined || args.source_sessions !== undefined || args.evidence !== undefined) {
+      notes.push('Ignored session_id, source_sessions, and evidence. save_memory does not absorb sessions; run omem process after omem sync.');
     }
-    const sourceSessions = [
-      ...(Array.isArray(args.source_sessions)
-        ? args.source_sessions.map(String).map((s) => s.trim()).filter(Boolean)
-        : (typeof args.source_sessions === 'string' && args.source_sessions ? [args.source_sessions.trim()] : [])),
-      ...sessionIds.slice(1),
-    ];
-    const sourceSessionsOrUndefined = sourceSessions.length > 0 ? sourceSessions : undefined;
-    const evidenceList = Array.isArray(args.evidence)
-      ? args.evidence.filter((e) => typeof e === 'string')
-      : (typeof args.evidence === 'string' && args.evidence ? [args.evidence] : []);
     const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
     // D1-B′：topic 是身份，缺了就没有文件名可写。给工具级错误而不是「静默生成一个名字」——
     // 自动生成正是近重复主题的来源。
     if (!topic) {
-      throw new Error('topic is required: every memory is a living document and the topic is its document name. Pick a short lowercase name (e.g. "knee-rehab") or reuse one from PROCESS.md.');
+      throw new Error('topic is required: every memory is a living document and the topic is its document name. Pick a short lowercase name (e.g. "knee-rehab") or reuse one from a search hit.');
     }
-    const scored = scoreEvidence(ctx.home, {
-      content,
-      sessionId: sessionId || undefined,
-      sessionIds: sourceSessionsOrUndefined,
-      evidence: evidenceList.length > 0 ? evidenceList : undefined,
-    }, ctx.index);
-    const tags = [...(Array.isArray(args.tags) ? args.tags.map(String) : []), ...scored.tags];
-    // project 决定这条结论归到哪个分组。没显式给就从被吸收的会话推断——
-    // 缺了它，PROCESS.md 就无法把这条文档挂回对应的分组（docId 会变空）。
-    let project = typeof args.project === 'string' && args.project ? args.project : undefined;
-    if (!project && sessionId) {
-      const cited = readSessionsById(ctx.home, sessionId);
-      const withProject = cited.find((s) => s.project && s.project !== 'unknown');
-      if (withProject) project = withProject.project;
-    }
+    const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
+    const project = typeof args.project === 'string' && args.project ? args.project : undefined;
     const result = commitEntry(ctx.home, ctx.config, ctx.index, {
       content,
       type,
@@ -912,11 +868,8 @@ function toolSave(args: Record<string, any>, ctx: ToolCtx): { text: string; stru
       project,
       topic,
       tags,
-      session_id: sessionId || undefined,
-      source_sessions: sourceSessionsOrUndefined,
-      evidence: evidenceList.length > 0 ? evidenceList : undefined,
-      source: 'agent',
-      confidence: scored.confidence,
+      source: 'manual',
+      confidence: EXPLICIT_CONFIDENCE,
       caller: 'mcp',
       // D4：归档/冷却主题只有显式授权才能恢复，MCP 侧用布尔参数表达（不能给 CLI 旗标）。
       reactivate: Boolean(args.reactivate),
@@ -931,12 +884,7 @@ function toolSave(args: Record<string, any>, ctx: ToolCtx): { text: string; stru
       dryRun,
       // 锚定归因进 commit 日志：审计链路要能回答「这条当时锚没锚上」，光看落盘的
       // confidence 数值回答不了（0.55 可能是锚定成功，也可能是 pending-session）。
-      audit: {
-        confidence: scored.confidence,
-        tags: scored.tags,
-        session_found: scored.sessionFound,
-        anchors: { total: scored.anchors?.total ?? 0, matched: scored.anchors?.matched.length ?? 0 },
-      },
+      audit: { confidence: EXPLICIT_CONFIDENCE },
     });
 
     // 去重会连带丢掉 topic/type/tags：说清楚"哪些没写进去"以及两条真实出路。
@@ -957,12 +905,10 @@ function toolSave(args: Record<string, any>, ctx: ToolCtx): { text: string; stru
       ...(result.path ? { path: result.path } : {}),
       updated: result.updated ?? false,
       // 去重命中时磁盘上的分是既有条目的分；这次算出来的只是「如果写下去会是几分」。
-      confidence: result.status === 'deduped' ? (result.existing?.confidence ?? scored.confidence) : scored.confidence,
+      confidence: result.status === 'deduped' ? (result.existing?.confidence ?? EXPLICIT_CONFIDENCE) : EXPLICIT_CONFIDENCE,
       tags,
       warnings: result.warnings ?? [],
       over_cap: result.overCap,
-      session_found: scored.sessionFound,
-      anchors: { total: scored.anchors?.total ?? 0, matched: scored.anchors?.matched.length ?? 0 },
       metadata_drift: drift,
       rescored: result.rescored,
       reactivation: result.reactivation,
@@ -973,7 +919,7 @@ function toolSave(args: Record<string, any>, ctx: ToolCtx): { text: string; stru
 
     if (dryRun) {
       parts.push(`[dry-run] ${result.status}${result.reason ? ': ' + result.reason : ''}`);
-      parts.push(result.rescored ? rescoreNotice(result.rescored) : `Confidence would be ${scored.confidence}.`);
+      parts.push(result.rescored ? rescoreNotice(result.rescored) : `Confidence would be ${EXPLICIT_CONFIDENCE}.`);
       if (result.scoreDropped) parts.push(scoreDropNotice(result.scoreDropped));
       if (drift.length > 0) parts.push(`Metadata that would be lost to content dedup: ${drift.join('; ')}.`);
       // dry_run 也走同一条 cap 判定：超限在预演里就是 excluded，不是「会截断」。
@@ -1011,32 +957,9 @@ function toolSave(args: Record<string, any>, ctx: ToolCtx): { text: string; stru
       const domain = saved?.fm.domain ?? 'general';
       const savedType = saved?.fm.type ?? type;
       const verb = result.updated ? 'Updated' : 'Saved';
-      parts.push(`${verb} (topic: ${result.topic}, ${domain}/${savedType}, confidence ${scored.confidence}). Not reviewed by a human yet.`);
-      // 落盘位置直接给出：回执里没有它，调用方回读确认就只能再 search 一次。
+      parts.push(`${verb} (topic: ${result.topic}, ${domain}/${savedType}, confidence ${EXPLICIT_CONFIDENCE}). Explicit memory, same as omem add.`);
       if (result.path) parts.push(`File: ${result.path}`);
       if (result.scoreDropped) parts.push(scoreDropNotice(result.scoreDropped));
-      // 锚定结果必须写出来：只报 confidence 时，「举证成功」与「根本没举证」看起来一模一样。
-      const anchors = scored.anchors;
-      if (anchors && anchors.total > 0 && anchors.matched.length > 0) {
-        const where = [...new Set(anchors.matched.map((a) => a.session))].join(', ');
-        parts.push(`Grounded ${anchors.matched.length}/${anchors.total} quote(s) on the ## user section of ${where}.`);
-      } else if (anchors && anchors.total > 0) {
-        parts.push(`Evidence did not match any ## user section of the cited session; confidence ${scored.confidence}, tagged ungrounded.`);
-      } else if (evidenceList.length > 0) {
-        // 证据全被 <12 字符门槛过滤：说清为什么不算，别让它读起来像「忘了给证据」。
-        parts.push(`No valid evidence: every quote was shorter than 12 characters, so none could anchor; confidence ${scored.confidence}, tagged ungrounded.`);
-      } else if (scored.sessionFound === false) {
-        parts.push('No evidence given.');
-      } else if (scored.sessionFound === true) {
-        parts.push(`No evidence given; stored as an ungrounded claim (confidence ${scored.confidence}). Add quotes from the session's ## user sections to raise it.`);
-      } else {
-        parts.push('No evidence and no session given; stored as a pending candidate.');
-      }
-      if (scored.sessionFound === false) {
-        // MCP 客户端执行不了 omem sync：把它交给用户，而不是给 Agent 一条跑不了的指令。
-        parts.push(`session ${sessionId} is not in the collected set — check the id in PROCESS.md, or ask the user to run omem sync.`);
-      }
-      if (scored.tags.length > 0) parts.push(`Tags: ${scored.tags.join(', ')}.`);
       if (result.reactivated) parts.push(reactivatedNotice(result.reactivated, result.topic ?? topic));
       if (result.diff) parts.push(...writeDiffNotice(result.diff, 'mcp'));
       for (const w of result.warnings ?? []) parts.push(w);
