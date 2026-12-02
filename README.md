@@ -109,7 +109,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 | --- | --- | --- |
 | `claude-code` | Claude Code | 会话 JSONL，`~/.claude/projects/` |
 | `workbuddy` | WorkBuddy | 会话目录 |
-| `cursor` | Cursor / Grok Build | 对话记录，仍读 `~/.cursor/projects`。项目指纹与 Claude Code 相同：有 git remote 就用它的哈希 |
+| `cursor` | Cursor / Grok Build | 对话记录，仍读 `~/.cursor/projects`。项目指纹与 Claude Code 相同：有 git remote 就用它的哈希。三类目录名本身解不出路径（workspace 文件路径、`.cursor/worktrees` 下的 worktree、`empty-window`），这类会话按「无项目指纹」处理 |
 | `qwenwork` | 千问办公（QwenWork） | 会话目录 |
 | `doubao` | 豆包办公（Doubao） | 会话目录，`%LOCALAPPDATA%` |
 | `deepseek` | DeepSeek Harness | 会话目录（zstd 压缩，读时解压） |
@@ -129,7 +129,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 | `omem install` | 写入客户端 MCP 配置。`--target` 跳过交互，`--print-config` 只预览 |
 | `omem sync [--since 7d] [--collectors id,id]` | 采集会话到 `sessions/`，并更新 `PROCESS.md`。**不调用模型**。不带 `--collectors` 时扫全部已有目录 |
 | `omem sync --watch-once [--quiet-ms N] [--hard-cap-ms N]` | 有界驻留的一次性采集：先全量扫描 → 监听采集器根 → 静默窗无事件 → 复扫确认 → 退出。默认静默窗 2s、硬上限 30s（最大 120s），事件去抖，多轮合并成一次 git 提交。**不是 daemon**：无常驻进程、无跨进程锁、无自启配置。`work` profile 下拒绝（自动入口会把公司会话写进本地库），改手动跑 `omem sync`。hook 接线用 `omem install --print-hooks` 只读预览，omem 不自动安装、不写客户端规则文件 |
-| `omem process [--limit N] [--dry-run]` | 可选：用 API 模型 drain 待加工队列，写入活文档。**不扫采集器**。详见下方 API 配置 |
+| `omem process [--limit N] [--dry-run]` | 可选：用 API 模型 drain 待加工队列，写入活文档。**不扫采集器**。撞上别的项目的同名 topic 会跳过该条结论并在汇总里单列 `foreign_skipped`。详见下方 API 配置 |
 | `omem skip <session-id>` | 把会话标记为「不必沉淀」，从 `PROCESS.md` 的待办里移出（`list` / `remove` 可回看） |
 | `omem add <content> --topic <name>` | 手工写入一份活文档，自动脱敏。同 topic 再写一次就是覆盖（git 保留历史） |
 | `omem search <query>` | 查结论。`--sessions` 查原文，`--detail` 打出正文，`--as-of <ISO\|HEAD~N\|sha>` 查只读历史快照 |

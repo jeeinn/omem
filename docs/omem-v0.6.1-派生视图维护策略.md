@@ -11,7 +11,7 @@
 | M1 | S1 幂等化 | **已完成**（`3c6b9a5`） | 全量 93 文件 / 900 例通过；`eval:search` 8/8、`eval:capability` PASS、`eval:quotes` PASS；smoke **93/0**；`lifecycle.test.ts` 12/12（空转不写盘、mtime 不变、写台账为空、绝对日期）；`api-docs.test.ts` 21/21（含「0 文档不重写热层」端到端） |
 | M2 | S3 判据统一 + S5 字段统一 | **已完成**（`94c16bd`） | 全量 95 文件 / 912 例通过；smoke **93/0**；新增 `dedup-session-reference.test.ts` 4/4、`topic-snapshot.test.ts` 4/4、`guide-queue.test.ts` 9/9（含 api_state / 哈希 / prompt 版本三条边界） |
 | M3 | S2 刷新入口 | **已完成**（`0b79e26`） | 全量 97 文件 / 923 例通过；`view-refresh.test.ts` 6/6（双刷、redact 回流、MCP 对账删文件后回流、dangling / unaccounted / 闭合）；`degrade-log.test.ts` 4/4（同级不重记、跨级各记、恢复也记、状态丢失宁可重记）；`doctor.test.ts` 4/4 |
-| M4 | S4 可见性 + S6 文档收口 | 未开始 | — |
+| M4 | S4 可见性 + S6 文档收口 | **已完成**（待提交） | 全量 97 文件 / 924 例通过；跨项目跳过分列计数与独立事件（`api-docs.test.ts` 断言 `skippedForeignTopic` + 事件字段）；收尾提示分流（`run-summary.test.ts`） |
 
 **探针红项已结清（`4784efc`，与 S1 分开提交）**：`tests/mcp-probe.mjs` 的四个补分检查在 `f754d0e` 基线上同样失败——PR#5 把 `save_memory` 收窄为「topic + content」之后，探针仍传 `session_id` / `evidence`，0.35 基线那条永远对不上。补分（0.35 → 0.55）仍由 `dedup-rescore.test.ts` 经 `commitEntry` 覆盖；探针改为断言「显式记住写入 0.9、忽略 session_id / evidence、相同正文只是普通去重、落盘不带 session_id」。
 
@@ -158,6 +158,12 @@
 3. 末尾提示按事件分流：跨项目跳过时给出"如确属同一主题，请用 `omem add --topic <slug>` 显式写入，或先归档原文档"。
 4. 该行为是否应改为"允许合并但需人工确认"，列入 §7 开放问题，本阶段保持硬跳过。
 
+**实施（M4 已完成）**：
+- `commitDoc` 改成判别式返回（`written` / `foreign-topic`），跨项目跳过不再借道 `warnDup`——那条通道的语义是「写进去了但值得提醒」，和「没写」不是一回事。
+- `RunReport.skippedForeignTopic` 与 `duplicateTopics` 分列；`done` 行与 `omem process` 汇总**只在 >0 时**追加 `foreign_skipped N`，常规运行的输出逐字不变（已有断言依赖这个形状）。
+- 审计事件 `cross-project-topic-reused` 带 `topic` / `from_project` / `to_project`；`possible-duplicate-topic` 只剩两种来源：O1 阻塞与近似主题。
+- 收尾提示分流：跨项目跳过给 `omem add --topic` 或「先归档原文档」，不再指向 `omem review`。
+
 **验收**：构造两条不同 project 的会话命中同一 slug，断言 ① 汇总含跳过数、② 日志事件名正确、③ 不产生覆盖写入。
 
 ---
@@ -187,6 +193,11 @@
 1. `AGENTS.md` 尚未写入词表语义：**其他项目的 topic 只给名字、禁止复用，写入侧硬跳过**。这是本轮新增的语义边界，按 AGENTS.md 自己的规矩（"用户可见行为以源码为准，其次 AGENTS.md"）应当补一条不变量。
 2. `CHANGELOG` 已写明"不升 `API_PROMPT_VERSION`，已加工会话不会重跑"，但没有说明后果：**存量 122 个 topic 的名字不会被这次改动重新收敛**。建议在 README 的 `omem process` 段落补一句。
 3. README 的 collectors 表已更新 Cursor 行，但未说明三类目录名（`…-workspace-json`、`…-cursor-worktrees-…`、`empty-window`）必然解不出指纹、会走 unassigned 分支。`cursor.ts:14-18` 有代码注释，对外文档缺一句。
+
+**实施（M4 已完成）**：
+- `AGENTS.md` 增「其他项目的 topic 只有名字，不是写入目标」：说清为何硬跳过、为何与 `duplicateTopics` 分列、为何无指纹会话连词表都不给（O1 只许新建，给了只会诱导出被丢弃的写入）。
+- `CHANGELOG` 在 PR#6 那条上补了「不升 `API_PROMPT_VERSION` 的代价」：存量 topic 名字不会被重新收敛，只能靠后续加工自然对齐。
+- `README`：Cursor 行补三类解不出指纹的目录（workspace 文件路径、`.cursor/worktrees`、`empty-window`）；`omem process` 行补 `foreign_skipped` 的含义。
 
 **验收**：三处文案与源码一致，`docs/README.md` 索引指向本文件。
 

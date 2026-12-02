@@ -85,7 +85,19 @@ export interface RunReport {
   waitingUnassigned?: number;
   /** 未吸收会话总数（含 unassigned、含同指纹副本）。 */
   waitingSessions?: number;
+  /**
+   * 本批「名字可能撞车」的提醒数（O1 阻塞、近似主题）。**不包含**跨项目撞名——
+   * 那类结论没落盘，见 `skippedForeignTopic`。
+   */
   duplicateTopics?: number;
+  /**
+   * 本批因「topic 属于别的项目」被丢掉的结论数。
+   *
+   * 与 `duplicateTopics` 分开：那个说「名字可能撞车，值得人看一眼」，这个说
+   * 「内容确实没落盘」。混在一个数里，收尾提示会把用户指向 `omem review`，
+   * 而 review 看不到被丢掉的正文。
+   */
+  skippedForeignTopic?: number;
   /**
    * 本批实际采集到的会话（id + agent + 消息数）。
    * 只给 `omem sync --verbose` 用：默认总结不列明细，但「到底采了哪几条」总得有个入口。
@@ -185,6 +197,7 @@ export async function runApiProcess(
   let parseFailed = 0;
   let quarantinedNow = 0;
   let dupTopics = 0;
+  let foreignSkipped = 0;
   let stop: BackendUnavailableError | undefined;
 
   const mark = (done: number): void => opts.onProgress?.('Processing', done, total);
@@ -216,11 +229,24 @@ export async function runApiProcess(
       for (const n of notes) apiLog({ status: 'response_note', session: item.key, note: n });
       report.candidates += docs.length;
       for (const d of docs) {
-        const written = commitDoc(home, config, index, item, d, report, (note) => {
+        const outcome = commitDoc(home, config, index, item, d, report, (note) => {
           dupTopics++;
           apiLog({ status: 'possible-duplicate-topic', session: item.key, note });
         });
-        if (written) rememberTopic(topics, d, isUnassigned(item.project_fp) ? undefined : item.project_fp, written.confidence);
+        if (!outcome) continue;
+        if (outcome.status === 'foreign-topic') {
+          // 单独计数 + 单独事件名：这条结论**没有落盘**，不能和「名字可能撞车」混在一起。
+          foreignSkipped++;
+          apiLog({
+            status: 'cross-project-topic-reused',
+            session: item.key,
+            topic: outcome.topic,
+            from_project: outcome.fromProject,
+            to_project: outcome.toProject,
+          });
+          continue;
+        }
+        rememberTopic(topics, d, isUnassigned(item.project_fp) ? undefined : item.project_fp, outcome.confidence);
       }
       // 规则 5 写序：先文件后索引
       const okState = formatApiState({ status: 'ok', prompt: API_PROMPT_VERSION, hash: item.content_hash, count: 0 });
@@ -276,11 +302,13 @@ export async function runApiProcess(
   }).pending;
   report.queuePending = pendingAfter;
   report.duplicateTopics = dupTopics;
+  report.skippedForeignTopic = foreignSkipped;
   if (!stop && !fatal) {
     // §3.9 汇总分列：parse_failed 与 failed 不混。中止走退出码 2，不打印看起来已经跑完的 done 行。
+    const foreign = foreignSkipped > 0 ? ` · foreign_skipped ${foreignSkipped}` : '';
     console.log(
       `[api] done: written ${report.written.length} · deduped ${report.deduped} · failed ${failed} · parse_failed ${parseFailed} · `
-        + `quarantined ${report.quarantined} · elapsed ${formatElapsed(report.elapsedMs)} · pending ${pendingAfter}`,
+        + `quarantined ${report.quarantined} · elapsed ${formatElapsed(report.elapsedMs)} · pending ${pendingAfter}${foreign}`,
     );
   }
   // 规则 9：同一次运行就把已吸收会话从 PROCESS.md 待办里去掉。中止前也刷新，已产出留在索引里。
@@ -396,12 +424,18 @@ function catalogView(topics: TopicSnapshot[], projectFp: string | undefined): {
 // 近似主题与跨主题合并的判定已收进 core/commit.ts（所有写入路径共用），
 // 本文件只通过 result.warnings 呈现，不再自己扫一遍。
 
+/** `commitDoc` 的三种结局：写进去了 / 跨项目撞名被跳过 / 不落盘（null，含去重命中与 O1 阻塞）。 */
+type DocOutcome =
+  | { status: 'written'; topic: string; confidence: number }
+  | { status: 'foreign-topic'; topic: string; fromProject: string; toProject: string };
+
 /**
  * 单份活文档落盘（§7）：topic 收敛 → 证据锚定（§7.1）→ commitEntry。
  *
  * D1-B′：写入即覆盖该 topic 的活文档，不需要 supersedes。
  * 无 project 的会话**只新建** topic：撞上既有 active 时跳过并告警（O1 边界）。
- * 返回落盘的 topic；跳过/去重返回 null。
+ * 返回落盘结果；被 O1 拦下或去重命中返回 null，跨项目撞名返回 `foreign-topic`
+ * 交给调用方单独计数（它不是「可能重复」，是「这次没写」）。
  */
 function commitDoc(
   home: string,
@@ -411,7 +445,7 @@ function commitDoc(
   doc: DocItem,
   report: RunReport,
   warnDup: (note: string) => void,
-): { topic: string; confidence: number } | null {
+): DocOutcome | null {
   const topic = normalizeTopic(doc.topic);
   if (!topic) return null;
   const unassigned = isUnassigned(item.project_fp);
@@ -422,10 +456,12 @@ function commitDoc(
   }
   // 词表里能看见别的项目的名字，但看不见正文。复用那个 slug 会整篇覆盖并搬走 project。
   if (existing?.project && !unassigned && existing.project !== item.project_fp) {
-    warnDup(
-      `topic ${topic} belongs to project ${existing.project}; session ${item.sessionId} is ${item.project_fp}; not overwritten`,
-    );
-    return null;
+    return {
+      status: 'foreign-topic',
+      topic,
+      fromProject: existing.project,
+      toProject: item.project_fp as string,
+    };
   }
   const scored = scoreApiDoc(home, { sessionId: item.sessionId, evidence: doc.evidence, content: doc.content }, index);
   const result = commitEntry(home, config, index, {
@@ -457,7 +493,7 @@ function commitDoc(
       incomingChars: result.diff.incomingChars,
     });
   }
-  return result.status === 'written' ? { topic, confidence: scored.confidence } : null;
+  return result.status === 'written' ? { status: 'written', topic, confidence: scored.confidence } : null;
 }
 
 function emptyReport(tier: Tier): RunReport {

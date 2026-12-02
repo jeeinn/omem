@@ -22,7 +22,7 @@ import { makeHome, cleanupHome, isolateAllCollectors } from './helpers.js';
  * 近似/撞车 topic 的记录通道是日志 + 总结提示（终端不逐条刷屏），
  * 这里读日志断言，而不是捕获 pipeline 的 console 输出。
  */
-function dupTopicEvents(h: string): { status: string; session?: string; note?: string }[] {
+function dupTopicEvents(h: string, status = 'possible-duplicate-topic'): { status: string; session?: string; note?: string; topic?: string; from_project?: string; to_project?: string }[] {
   return tailLog(h, 500)
     .map((l) => {
       try {
@@ -31,7 +31,7 @@ function dupTopicEvents(h: string): { status: string; session?: string; note?: s
         return null;
       }
     })
-    .filter((j) => j?.status === 'possible-duplicate-topic') as { status: string; session?: string; note?: string }[];
+    .filter((j) => j?.status === status) as { status: string; session?: string; note?: string; topic?: string; from_project?: string; to_project?: string }[];
 }
 
 let home: string;
@@ -460,9 +460,14 @@ describe('pipeline: 活文档提交（§7.3/§7.4 + O1）', () => {
     expect(docs).toHaveLength(1);
     expect(docs[0].entry.body).toContain('PHP notes stay here');
     expect(docs[0].entry.fm.project).toBe('proj-a');
-    expect(second.duplicateTopics).toBe(1);
-    const dup = dupTopicEvents(home);
-    expect(String(dup[0].note)).toContain('not overwritten');
+    // 这类跳过是「没写」，不是「可能重复」：单独计数，日志用另一个事件名。
+    expect(second.skippedForeignTopic).toBe(1);
+    expect(second.duplicateTopics).toBe(0);
+    const skipped = dupTopicEvents(home, 'cross-project-topic-reused');
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0].topic).toBe('php');
+    expect(skipped[0].from_project).toBe('proj-a');
+    expect(skipped[0].to_project).toBe('proj-b');
     const otherReq = JSON.parse(stub.requests[1].body);
     expect(otherReq.messages[1].content).toContain('- php (coding, proj-a)');
     expect(otherReq.messages[1].content).toContain('do not reuse these slugs');
