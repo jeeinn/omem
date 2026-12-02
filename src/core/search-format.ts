@@ -64,8 +64,8 @@ export function formatNoHits(ctx: NoHitsContext, opts: NoHitsOptions = {}): stri
   if (query) {
     lines.push('');
     // B 阶段起检索是纯子串匹配（内存扫描），不再有 FTS5 trigram 的 3 字符门槛。
-    // 旧的提示词还在教用户「中文要 3 个字」，那是 SQLite 时代的遗留。
-    lines.push('Tip: each word must appear verbatim, and every word must match (substring AND). Two or three key nouns beat a full sentence.');
+    // 多词查询：全词命中优先，否则回退并标记部分匹配；提示不能再教「每词必须命中」。
+    lines.push('Tip: words are matched as literal substrings. A result containing every word ranks first; otherwise partial matches are returned and marked. Two or three key nouns beat a full sentence.');
     // 已经替用户切开过一次还查不到：明确说「放宽也没找到」，别再让他以为是切词没切好。
     if (ctx.relaxed) {
       lines.push('Already relaxed to "any word matches" and still nothing — the words themselves are probably not in your memory.');
