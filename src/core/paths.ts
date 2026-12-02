@@ -26,6 +26,8 @@ export const files = {
   config: (h: string) => join(h, 'config.toml'),
   memoryIndex: (h: string) => join(h, 'MEMORY-INDEX.md'),
   processGuide: (h: string) => join(h, 'PROCESS.md'),
+  /** 待办清单上次渲染的降级级别（只在级别变化时写日志，见 process/degrade-log.ts）。 */
+  guideState: (h: string) => join(h, 'logs', 'guide-state.json'),
   /** 判定为无沉淀价值的会话台账（omem skip 命令写入）；这些会话不再进待吸收清单。 */
   skipLedger: (h: string) => join(h, 'skip.json'),
   /** L2 预留路径。这一版不生成；只汇总已确认的 L1。 */

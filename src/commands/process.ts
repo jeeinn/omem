@@ -16,10 +16,14 @@ export function processSummaryLines(report: RunReport, dryRun: boolean): string[
     if (n.includes('not found') || n.startsWith('dry-run:')) lines.push(`  ${n}`);
   }
   const elapsed = report.elapsedMs !== undefined ? ` · elapsed ${formatElapsed(report.elapsedMs)}` : '';
+  // 只在真的发生时出现，保持常规运行的汇总行逐字不变。
+  const foreignSkipped = (report.skippedForeignTopic ?? 0) > 0
+    ? ` · foreign_skipped ${report.skippedForeignTopic}`
+    : '';
   lines.push(
     `  sessions ${report.sessions} · written ${report.written.length} · `
       + `deduped ${report.deduped} · failed ${report.failed ?? 0} · parse_failed ${report.parseFailed ?? 0} · `
-      + `quarantined ${report.quarantined ?? 0} · pending ${report.queuePending ?? 0}${elapsed}`,
+      + `quarantined ${report.quarantined ?? 0} · pending ${report.queuePending ?? 0}${elapsed}${foreignSkipped}`,
   );
   lines.push('');
   lines.push('Next');
@@ -30,6 +34,11 @@ export function processSummaryLines(report: RunReport, dryRun: boolean): string[
   } else lines.push('  omem search "<query>"');
   if ((report.duplicateTopics ?? 0) > 0) {
     lines.push('  Possible duplicate topics were logged. Review them with omem review before they fragment.');
+  }
+  if ((report.skippedForeignTopic ?? 0) > 0) {
+    // 这类结论没有落盘，指向 review 是错的：review 看置信度与待办，看不到被丢掉的正文。
+    lines.push(`  ${report.skippedForeignTopic} conclusion(s) were dropped: the topic belongs to another project.`);
+    lines.push('  Write it on purpose with `omem add --topic <slug>`, or archive the original document first.');
   }
   return lines;
 }

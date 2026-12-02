@@ -117,39 +117,33 @@ try {
     }
   }
 
-  // ── 补分：同一条正文，证据这次锚上了 ──────────────────────────────
-  // 真实场景：`save_memory` 在 `omem sync` 收进这次对话之前执行，引文无锚可依，只能落
-  // 0.35 ungrounded；补采之后重发同样的正文必须能把分补回来，而不是被 body_hash
-  // 永远挡在 0.35。这里先故意给一句不存在的引文（0.35），再从会话原文里取真引文重发。
+  // ── 显式记住：不吸收尚未对齐的会话 ────────────────────────────
+  // PR#5 之后 save_memory 与 omem add 相同：固定 0.9，忽略 session_id / evidence。
+  // 补分（0.35 → 0.55）留在 dedup-rescore.test.ts，由 commitEntry 覆盖，不再走这个探针。
   if (home) {
     const sessionFile = walkMd(join(home, 'sessions'))[0];
     if (sessionFile) {
       const raw = readFileSync(sessionFile, 'utf8');
       const sid = (raw.match(/^session_id:\s*(\S+)\s*$/m) ?? [])[1] ?? '';
-      const userSection = raw.split(/^## user$/m)[1] ?? '';
-      const quote = userSection.split('\n').map((l) => l.trim()).find((l) => l.length >= 16) ?? '';
-      const content = '探针补分：连接池上限调到 20，超过排队 probe-rescore-marker';
-      results.push(['probe found a quotable ## user line', Boolean(sid) && Boolean(quote)]);
+      const content = '探针显式记住：连接池上限调到 20，超过排队 probe-explicit-marker';
+      results.push(['probe found a collected session id', Boolean(sid)]);
 
-      send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'save_memory', arguments: { content, topic: 'probe-rescore', session_id: sid, evidence: ['这段引文在会话原文里并不存在 probe-miss-123'] } } });
-      const miss = await waitFor(7);
-      const missSc = miss.result?.structuredContent ?? {};
-      results.push(['an unmatched quote lands at 0.35 (baseline for the re-score)', missSc.confidence === 0.35 && missSc.status === 'written']);
+      send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'save_memory', arguments: { content, topic: 'probe-explicit', session_id: sid, evidence: ['这段引文在会话原文里并不存在 probe-miss-123'] } } });
+      const first = await waitFor(7);
+      const firstSc = first.result?.structuredContent ?? {};
+      const firstText = first.result?.content?.[0]?.text ?? '';
+      results.push(['explicit save ignores evidence and writes 0.9', firstSc.confidence === 0.9 && firstSc.status === 'written' && firstText.includes('does not absorb sessions')]);
 
-      send({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'save_memory', arguments: { content, topic: 'probe-rescore', session_id: sid, evidence: [quote] } } });
-      const fixed = await waitFor(8);
-      const fixedSc = fixed.result?.structuredContent ?? {};
-      const fixedText = fixed.result?.content?.[0]?.text ?? '';
-      results.push([
-        'an identical body is re-scored once the quote anchors (0.35 → 0.55)',
-        fixedSc.status === 'deduped' && fixedSc.rescored?.from === 0.35 && fixedSc.rescored?.to === 0.55 && fixedSc.rescored?.applied === true,
-      ]);
-      results.push(['the re-score is stated instead of "nothing was written"', /Confidence raised from 0\.35 to 0\.55/.test(fixedText)]);
+      send({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'save_memory', arguments: { content, topic: 'probe-explicit', session_id: sid, evidence: ['another unmatched quote that must not rescore'] } } });
+      const again = await waitFor(8);
+      const againSc = again.result?.structuredContent ?? {};
+      const againText = again.result?.content?.[0]?.text ?? '';
+      results.push(['an identical explicit save is a plain dedup', againSc.status === 'deduped' && againSc.rescored == null && /nothing was written again/.test(againText)]);
 
-      const rescoredFile = walkMd(join(home, 'knowledge')).find((p) => p.endsWith('probe-rescore.md'));
-      const onDisk = rescoredFile ? readFileSync(rescoredFile, 'utf8') : '';
-      results.push(['the stored confidence is the re-scored one', /^confidence: 0\.55$/m.test(onDisk)]);
-      results.push(['the ladder tag is gone once the score is anchored', !/^tags:.*ungrounded/m.test(onDisk)]);
+      const savedFile = walkMd(join(home, 'knowledge')).find((p) => p.endsWith('probe-explicit.md'));
+      const onDisk = savedFile ? readFileSync(savedFile, 'utf8') : '';
+      results.push(['the stored confidence stays 0.9', /^confidence: 0\.9$/m.test(onDisk)]);
+      results.push(['the explicit save did not absorb the session', !/^session_id:/m.test(onDisk)]);
     }
   }
 

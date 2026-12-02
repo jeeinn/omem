@@ -64,6 +64,18 @@ describe('omem process summary', () => {
     expect(text).toContain('Possible duplicate topics were logged');
     expect(text).toContain('omem review');
   });
+
+  it('foreign-topic skips are counted and explained, not pointed at review', () => {
+    const text = processSummaryLines(
+      report({ tier: 'api', written: [], skippedForeignTopic: 2 }),
+      false,
+    ).join('\n');
+    expect(text).toContain('foreign_skipped 2');
+    expect(text).toContain('2 conclusion(s) were dropped');
+    expect(text).toContain('omem add --topic');
+    // 被丢掉的正文在 review 里看不到，提示不能指向它。
+    expect(text).not.toContain('Possible duplicate topics');
+  });
 });
 
 describe('omem sync summary: actionable next step and verbose detail', () => {

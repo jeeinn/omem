@@ -11,6 +11,11 @@ import { deriveTitle } from '../core/entry.js';
 import { listEntries } from '../core/store.js';
 import { readStoredSession, sessionUserHash, splitSessionKey } from '../collect/session-store.js';
 import { buildAutomationCorpus, classifySession } from './automation.js';
+// 队列侧与清单侧共用同一个「已加工」判定：两套判据分叉是 S3 那个漂移的根。
+import { classifySession as classifyQueueSession } from './queue.js';
+import { loadTopicSnapshot } from './topics.js';
+import { generateMemoryIndex } from '../core/lifecycle.js';
+import { noteDegradation } from './degrade-log.js';
 import { RULE_CONFIDENCE, RULE_EVIDENCE } from '../context/instructions.js';
 import type { OmemConfig } from '../core/config.js';
 import type { OmemIndex } from '../core/index.js';
@@ -115,16 +120,14 @@ export interface ExistingTopic {
  * 不需要另外拿 id（supersedes 那一整套已经不存在了）。
  */
 export function collectExistingTopics(home: string): ExistingTopic[] {
-  const byTopic = new Map<string, ExistingTopic>();
-  for (const loc of listEntries(home)) {
-    const fm = loc.entry.fm;
-    if (fm.status !== 'active' || !fm.topic) continue;
-    const prev = byTopic.get(fm.topic);
-    // 同 topic 多份 active 是异常态，取最新创建的一份（与 index.findActiveByTopic 同口径）。
-    if (prev && prev.created >= fm.created) continue;
-    byTopic.set(fm.topic, { name: fm.topic, confidence: fm.confidence, created: fm.created, project: fm.project });
-  }
-  return [...byTopic.values()].sort((a, b) => (a.created < b.created ? 1 : -1));
+  // 快照已按 created 从新到旧排序，且同 topic 只留最新一份——这里只做字段投影，
+  // 不再自己扫一遍目录（S5：字段口径必须只有一处定义）。
+  return loadTopicSnapshot(home).map((t) => ({
+    name: t.topic,
+    confidence: t.confidence,
+    created: t.created,
+    project: t.project,
+  }));
 }
 
 /**
@@ -170,8 +173,13 @@ function renderExistingTopics(lines: string[], existing: ExistingTopic[], mode: 
 export interface GuideRenderOpts {
   /** 字节预算，默认 GUIDE_MAX_BYTES。 */
   maxBytes?: number;
-  /** 发生降级时回调（refreshProcessGuide 用它 appendLog）。 */
+  /** 发生降级时回调（只在 level > 0 时触发，历史调用方按这个语义用）。 */
   onDegrade?: (info: { level: number; groupCap: number | null; bytes: number }) => void;
+  /**
+   * 每次渲染都回调，含 level 0。降级日志需要它来判断「恢复了」——只靠 onDegrade
+   * 永远看不到回到 0 的那一次。
+   */
+  onRendered?: (info: { level: number; groupCap: number | null; bytes: number }) => void;
 }
 
 /** 一次渲染的形态参数：由预算决定，不由调用方决定。 */
@@ -374,9 +382,9 @@ export function renderGuide(
       }
     }
   }
-  if (shape.level > 0) {
-    opts.onDegrade?.({ level: shape.level, groupCap: shape.groupCap, bytes: byteLength(text) });
-  }
+  const rendered = { level: shape.level, groupCap: shape.groupCap, bytes: byteLength(text) };
+  if (shape.level > 0) opts.onDegrade?.(rendered);
+  opts.onRendered?.(rendered);
   return text;
 }
 
@@ -384,6 +392,29 @@ export function writeProcessGuide(home: string, text: string): string {
   const path = files.processGuide(home);
   atomicWrite(path, text);
   return path;
+}
+
+/**
+ * 计算 PROCESS.md 的正文与计数，不落盘。`refreshProcessGuide` 与采集/加工路径共用它，
+ * 保证两边渲染出的清单逐字相同（含降级留痕）。
+ */
+export function buildProcessGuide(
+  home: string,
+  index: OmemIndex,
+  config?: OmemConfig,
+  opts: { recordDegradation?: boolean } = {},
+): { text: string; counts: { topics: number; unassigned: number; sessions: number; shownSessions: number } } {
+  const [topics, remaining, unassigned, counts] = pendingTopics(home, index, config);
+  const text = renderGuide(topics, remaining, unassigned, collectExistingTopics(home), {
+    sessions: counts.sessions,
+    shownSessions: counts.shownSessions,
+  }, {
+    // 降级必须留痕，但只记「级别变了」：清单长期顶在预算上时，逐轮一条会把日志变成
+    // 心跳，真正需要看见的那一次反而被淹掉（见 process/degrade-log.ts）。
+    // dry-run 不落任何状态：否则「预演」会顺手把下一次真实运行的日志压掉。
+    onRendered: opts.recordDegradation === false ? undefined : (info) => noteDegradation(home, info),
+  });
+  return { text, counts };
 }
 
 /**
@@ -398,17 +429,27 @@ export function writeProcessGuide(home: string, text: string): string {
  * 而 pipeline.ts 依赖 core，会成环。guide.ts 不依赖 core/commit.ts，安全。
  */
 export function refreshProcessGuide(home: string, index: OmemIndex, config?: OmemConfig): string {
-  const [topics, remaining, unassigned, counts] = pendingTopics(home, index, config);
-  return writeProcessGuide(
-    home,
-    renderGuide(topics, remaining, unassigned, collectExistingTopics(home), {
-      sessions: counts.sessions,
-      shownSessions: counts.shownSessions,
-    }, {
-      // 降级必须留痕：清单悄悄少了一半会话，正是 H3 那种「回归了但没人知道」的形状。
-      onDegrade: (info) => appendLog(home, 'guide', { degraded: true, ...info }),
-    }),
-  );
+  return writeProcessGuide(home, buildProcessGuide(home, index, config).text);
+}
+
+/**
+ * 两个派生视图的唯一刷新入口（S2）。
+ *
+ * 为什么必须只有一个：`redact` 与 MCP catch-up 此前各自只重建一半，结果就是
+ * 「文档没了但待办没回来」——视图之间对同一事实给出两种陈述。把重建收在这里，
+ * 调用方只需说明「哪一半要刷」，不再各自记两条调用顺序。
+ *
+ * `index` / `guide` 都默认 true；`false` 只给"我刚刚已经算过一次"的调用方用
+ * （例如 pipeline 已经把计数渲染进 report）。
+ */
+export function refreshViews(
+  home: string,
+  index: OmemIndex,
+  config?: OmemConfig,
+  opts: { index?: boolean; guide?: boolean } = {},
+): void {
+  if (opts.index !== false) generateMemoryIndex(home, index);
+  if (opts.guide !== false) refreshProcessGuide(home, index, config);
 }
 
 type EntryLoc = ReturnType<typeof listEntries>[number];
@@ -511,10 +552,14 @@ export function pendingTopics(
   for (const rec of index.listSessions()) {
     const { agent, sessionId } = splitSessionKey(rec.session_id);
     const project = rec.project_fp || 'unknown';
+    // S3：队列说「已加工」的会话也算处理过。判据与 `materializeQueue` 共用 `classifySession`，
+    // 不再只看「有没有文档引用」——那会让「加工完成但没记引用」的会话永久挂在待办里。
     const handled = absorbed.has(sessionId) || absorbed.has(rec.session_id)
-      || skipped.has(sessionId) || skipped.has(rec.session_id);
+      || skipped.has(sessionId) || skipped.has(rec.session_id)
+      || classifyQueueSession(rec).verdict === 'done';
     const uh = handled ? '' : userHashOf(rec.path);
-    // 待办的唯一判据是「这个 session_id 有没有被某份文档引用 / 有没有被 skip」。
+    // 待办判据：会话被某份文档引用、被 skip，或队列已判定加工完成（api_state ok 且哈希/版本对得上）。
+    // 第三条必须与 `materializeQueue` 同口径，否则「加工完成但没记引用」会永久挂在待办里。
     const isPending = !handled;
     if (!isPending) {
       // 已处理（吸收 / skip / 同片段已吸收）的会话不再是待办，但它可能是这一组与现实文档的连线：
@@ -621,6 +666,45 @@ export function absorbedSessionIds(home: string): Set<string> {
     for (const id of fm.source_sessions) ids.add(id);
   }
   return ids;
+}
+
+/** 两个视图之间的集合差异（S2 的体检口径）。 */
+export interface ViewDrift {
+  /** 文档引用了、磁盘上却没有的 session id：引用悬空。 */
+  dangling: string[];
+  /** 队列判定加工完成、却没有任何文档引用的会话：加工完成但没记账。 */
+  unaccounted: string[];
+}
+
+/**
+ * 视图一致性：比较「文档引用的会话」与「磁盘上的会话」，不比时间戳。
+ *
+ * 为什么不用 mtime：删掉一份较旧的文档时，`knowledge/` 的最大 mtime 可能一点没变，
+ * 时间戳比较会漏判（S2 评审指出的）。集合比较的判据与视图渲染用的是同一批函数，
+ * 不会出现"体检通过、渲染却不同"的第三种口径。
+ */
+export function viewDrift(home: string, index: OmemIndex): ViewDrift {
+  const referenced = absorbedSessionIds(home);
+  const skipped = skippedSessionIds(home);
+  const live = new Set<string>();
+  for (const rec of index.listSessions()) {
+    live.add(rec.session_id);
+    live.add(splitSessionKey(rec.session_id).sessionId);
+  }
+  const dangling = [...referenced].filter((id) => !live.has(id)).sort();
+
+  const unaccounted: string[] = [];
+  const seen = new Set<string>();
+  for (const rec of index.listSessions()) {
+    const { sessionId } = splitSessionKey(rec.session_id);
+    if (seen.has(sessionId)) continue;
+    seen.add(sessionId);
+    if (referenced.has(sessionId) || referenced.has(rec.session_id)) continue;
+    if (skipped.has(sessionId) || skipped.has(rec.session_id)) continue;
+    if (classifyQueueSession(rec).verdict !== 'done') continue;
+    unaccounted.push(sessionId);
+  }
+  return { dangling, unaccounted: unaccounted.sort() };
 }
 
 export { BATCH as GUIDE_BATCH };

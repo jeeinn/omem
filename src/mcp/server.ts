@@ -11,16 +11,19 @@ import { OmemIndex } from '../core/index.js';
 import { loadConfig } from '../core/config.js';
 import type { OmemConfig } from '../core/config.js';
 import { buildTools, handleTool } from './tools.js';
-import { generateMemoryIndex } from '../core/lifecycle.js';
+import { refreshViews } from '../process/guide.js';
 import { appendLog } from '../core/log.js';
 import { OMEM_VERSION } from '../core/version.js';
 import { mcpInstructions } from '../context/instructions.js';
 
 /** 工具调用前对账。长驻 server 不重连也能吸收会话中途的外部编辑。 */
-export function prepareToolCall(home: string, index: OmemIndex): void {
+export function prepareToolCall(home: string, index: OmemIndex, config?: OmemConfig): void {
   const catchUp = index.catchUp();
   if (catchUp.reindexed > 0 || catchUp.removed > 0) {
-    generateMemoryIndex(home, index);
+    // 外部改动可能删掉文档或改写 source_sessions，两个视图都要重算——只刷热层会留下
+    // 「文档没了、待办没回来」的分叉（S2）。代价是一次 pendingTopics，只在真的检测到
+    // 外部改动时才付。
+    refreshViews(home, index, config);
     console.error(`[omem] tool-call catch-up: scanned ${catchUp.scanned}, reindexed ${catchUp.reindexed}, removed ${catchUp.removed}`);
   }
 }
@@ -34,7 +37,7 @@ export async function startMcpServer(home: string): Promise<void> {
   const index = new OmemIndex(home);
   const catchUp = index.catchUp();
   if (catchUp.reindexed > 0 || catchUp.removed > 0) {
-    generateMemoryIndex(home, index);
+    refreshViews(home, index, config);
     console.error(`[omem] connect-time catch-up: scanned ${catchUp.scanned}, reindexed ${catchUp.reindexed}, removed ${catchUp.removed}`);
   }
   // 版本 + pid + 启动时间：升级后旧进程仍活着时，这是唯一能区分「跑的是哪个 build」的证据。
@@ -58,7 +61,7 @@ export async function startMcpServer(home: string): Promise<void> {
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: buildTools() }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    prepareToolCall(home, index);
+    prepareToolCall(home, index, config);
     const mtime = configFileMtime(home);
     if (mtime !== configMtime) {
       try {

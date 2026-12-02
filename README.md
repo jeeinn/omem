@@ -9,7 +9,7 @@ omem 是本地的个人 AI 记忆层：一条记忆一个 Markdown 文件，没�
 - Markdown 是事实源，Obsidian 里改完，下次访问会吸回索引
 - `omem backup` 用 git 做备份和跨机器同步；冲突只报告，不自动合并
 - 不自动删除。硬删只有 `omem redact`
-- **可逆遗忘**：`omem review --gc` 只把长期未过目的条目标 `stale`，检索时按 `×0.5` 降权（`search.ts:84,99`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或人工过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。MCP 命中行、CLI 检索、`review`、`MEMORY-INDEX.md` 都会显示 `not reviewed (cooled)`（`formatStaleness`）。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
+- **可逆遗忘**：`omem review --gc` 只把长期未过目的条目标 `stale`，检索时按 `×0.5` 降权（`search.ts:84,99`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或人工过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。MCP 命中行、CLI 检索与 `review` 都会显示 `not reviewed (cooled)`（`formatStaleness`）；`MEMORY-INDEX.md` 只列 active 条目，时效列用绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），内容没变就不重写，避免每次重建把整篇 diff 带进 git 历史。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
 - MCP 默认暴露 `search_memory` / `save_memory` / `omem_status`（只读诊断：版本、存储路径、计数、采集器健康）
 
 分层、数据流和目录见 [技术架构](./ARCHITECTURE.md)。文档索引（Current vs Archive）见 [`docs/README.md`](./docs/README.md)；版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
@@ -109,7 +109,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 | --- | --- | --- |
 | `claude-code` | Claude Code | 会话 JSONL，`~/.claude/projects/` |
 | `workbuddy` | WorkBuddy | 会话目录 |
-| `cursor` | Cursor / Grok Build | 对话记录，仍读 `~/.cursor/projects`。项目指纹与 Claude Code 相同：有 git remote 就用它的哈希 |
+| `cursor` | Cursor / Grok Build | 对话记录，仍读 `~/.cursor/projects`。项目指纹与 Claude Code 相同：有 git remote 就用它的哈希。三类目录名本身解不出路径（workspace 文件路径、`.cursor/worktrees` 下的 worktree、`empty-window`），这类会话按「无项目指纹」处理 |
 | `qwenwork` | 千问办公（QwenWork） | 会话目录 |
 | `doubao` | 豆包办公（Doubao） | 会话目录，`%LOCALAPPDATA%` |
 | `deepseek` | DeepSeek Harness | 会话目录（zstd 压缩，读时解压） |
@@ -129,7 +129,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 | `omem install` | 写入客户端 MCP 配置。`--target` 跳过交互，`--print-config` 只预览 |
 | `omem sync [--since 7d] [--collectors id,id]` | 采集会话到 `sessions/`，并更新 `PROCESS.md`。**不调用模型**。不带 `--collectors` 时扫全部已有目录 |
 | `omem sync --watch-once [--quiet-ms N] [--hard-cap-ms N]` | 有界驻留的一次性采集：先全量扫描 → 监听采集器根 → 静默窗无事件 → 复扫确认 → 退出。默认静默窗 2s、硬上限 30s（最大 120s），事件去抖，多轮合并成一次 git 提交。**不是 daemon**：无常驻进程、无跨进程锁、无自启配置。`work` profile 下拒绝（自动入口会把公司会话写进本地库），改手动跑 `omem sync`。hook 接线用 `omem install --print-hooks` 只读预览，omem 不自动安装、不写客户端规则文件 |
-| `omem process [--limit N] [--dry-run]` | 可选：用 API 模型 drain 待加工队列，写入活文档。**不扫采集器**。详见下方 API 配置 |
+| `omem process [--limit N] [--dry-run]` | 可选：用 API 模型 drain 待加工队列，写入活文档。**不扫采集器**。撞上别的项目的同名 topic 会跳过该条结论并在汇总里单列 `foreign_skipped`。详见下方 API 配置 |
 | `omem skip <session-id>` | 把会话标记为「不必沉淀」，从 `PROCESS.md` 的待办里移出（`list` / `remove` 可回看） |
 | `omem add <content> --topic <name>` | 手工写入一份活文档，自动脱敏。同 topic 再写一次就是覆盖（git 保留历史） |
 | `omem search <query>` | 查结论。`--sessions` 查原文，`--detail` 打出正文，`--as-of <ISO\|HEAD~N\|sha>` 查只读历史快照 |
@@ -217,7 +217,7 @@ omem add "连接池上限 20，超过排队（补充：不要盲调大）" --top
 
 **引文逐字审计（`omem verify --quotes`，v0.4.0）**：仅对 `active` + `source=agent` + 未经人工过目的条目，检查 `evidence_current`（缺席时退回 `evidence`）是否为某篇 `## user` 正文的**严格逐字子串**——不大小写折叠、不归一化标点，助手机的回答永不作证据。这里刻意**不复用计分用的归一化比对**：计分允许标点/大小写等价，审计要证明的是「逐字抄自用户原话」，两把尺子用途不同，也没有引入第三种 hash。命中扫描全库会话（不只 `session_id`），避免台账漏记造成假未命中。合法零引文条目（0.35 ungrounded）单列 `zero-quote`、不进分母、不判失败；全库零引文时覆盖率显示 `n/a` 而非 100%。结果写入 `logs/omem.log` 的 `quote-coverage` 行；`--quotes` 是 opt-in，无此旗标时 `verify` 行为与 v0.3.2 完全一致（永远返回 0）。有未命中时该命令返回 2（政策拒绝），`release-check` 汇总后自身返回 1。发布门禁跑的是 `tests/eval/quote-coverage.json` 固定 fixture（隔离 `OMEM_HOME`，不读真实记忆）——验证审计机制按预期工作，不对用户自己的库做发布判定；`npm run eval:quotes` 可单独复跑。
 
-正文完全相同的再次写入仍会被去重挡回，**但分数会被补**：如果这次带的 `evidence` 现在锚得上（典型情形是会话在写入之后才被 `omem sync` 收进来），frontmatter 里的 `confidence` 会刷成新算出的值，历史链 `evidence` 合并，`evidence_current` 换成这次的引文，正文一字不动（MCP 回执里的 `rescored` 会说这件事）。只升不降；人工过目过的 0.9 不碰。补采之后想让一条 0.35 的记忆自愈，就把它连同现在能锚上的引文再发一次——不用改写正文。补分会一并重算 `PROCESS.md`：这次引用的会话并入文档后，立刻退出待吸收清单。
+正文完全相同的再次写入仍会被去重挡回，**但分数会被补**：如果这次带的 `evidence` 现在锚得上（典型情形是会话在写入之后才被 `omem sync` 收进来），frontmatter 里的 `confidence` 会刷成新算出的值，历史链 `evidence` 合并，`evidence_current` 换成这次的引文，正文一字不动（MCP 回执里的 `rescored` 会说这件事）。只升不降；人工过目过的 0.9 不碰。补采之后想让一条 0.35 的记忆自愈，就把它连同现在能锚上的引文再发一次——不用改写正文。补分或补记会话引用都会一并重算 `PROCESS.md`：这次引用的会话并入文档后，立刻退出待吸收清单。
 
 主题名规范：建议英文小写连字符（`knee-rehab`、`pool-tuning`），专有名词保留原文。中文等 CJK 主题名合法，但同一件事换个说法就会变成第二个主题——名字是唯一身份，没有第二种归并机制。
 
@@ -284,7 +284,7 @@ schtasks /Create /TN "omem-collect" /SC MINUTE /MO 30 /F ^
 
 `scripts/collect.sh` 和 `collect.ps1` 只是 `omem sync` 的封装，不进 npm 包。定时任务会重写 `PROCESS.md`；Agent 正在读的那一版可能过期，间隔别短于 30 分钟。采集不写结论。
 
-`PROCESS.md` 在 `omem sync`、`omem process`、`omem skip` 时重算，列出尚未由 `omem process` 整理的会话。`save_memory` 不吸收会话，所以不会因为一次当场记住就把尚未采集的对话划出清单。写入仍各留一笔本地 git 提交（`auto_commit = "session"`，默认开；数据仓不是 git 仓库时静默跳过并在回执里说明），`omem backup` 负责推送远端。
+`PROCESS.md` 在 `omem sync`、`omem process`、`omem skip` 时重算，列出尚未由 `omem process` 整理的会话。判据与加工队列同口径：已经被某份活文档引用、或队列已记 `api_state: ok`（内容没再改过）的会话都不会留在清单里，所以一次返回 0 份、或正文被去重挡回的加工也会让对应会话退出待办。`save_memory` 不吸收会话，所以不会因为一次当场记住就把尚未采集的对话划出清单。写入仍各留一笔本地 git 提交（`auto_commit = "session"`，默认开；数据仓不是 git 仓库时静默跳过并在回执里说明），`omem backup` 负责推送远端。
 
 ## 开发
 

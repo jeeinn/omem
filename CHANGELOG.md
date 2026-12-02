@@ -17,8 +17,12 @@
 
 ### 变更
 
+- **视图刷新只有一个入口**：`redact` 删除文档、MCP catch-up 发现外部改动之后，待办清单会一起重算——此前只重建 `MEMORY-INDEX.md`，被删文档引用的会话要等到下一次 `sync` / `process` 才回到待办。`omem doctor` 新增 `Views` 检查，直接报出「文档引用但磁盘上没有的会话」与「队列已判完成却没有任何文档引用的会话」（比集合，不比时间戳）。清单降级日志改为**只在级别变化时**记一条（状态存 `logs/guide-state.json`）：常驻满预算的库不再每轮 sync/process 都写一条。另加一条 `Derived` 检查：`.gitignore` 里的派生视图若仍被跟踪（历史遗留），报出它并给出一行修复命令——不自动改数据仓索引。
+- **跨项目撞名不再混进「可能重复」**：复用别的项目的 topic 会被 `omem process` 硬跳过（正文没落盘），此前只在审计日志里留一句、收尾还建议用 `omem review` 去看——review 看不到被丢掉的正文。现在单独计数（`skippedForeignTopic`，汇总里的 `foreign_skipped`）、单独事件（`cross-project-topic-reused`，带 `topic` / `from_project` / `to_project`），并给出正确出路：确实要写就 `omem add --topic`，或先归档原文档。
+- **待办与队列用同一份账**：`PROCESS.md` 的待办判据新增「队列已判定加工完成」（`api_state: ok` 且内容哈希与 prompt 版本都对得上，与 `materializeQueue` 共用 `classifySession`）。此前只看「有没有文档引用」，于是模型返回 0 份、或去重命中但没补分的会话，加工完成后仍永久挂在清单里（实测 38 条已加工会话中有 2 条）。自动抽取路径去重命中时补记 `source_sessions`（正文、分数、证据都不动），`save_memory` / `omem add` 仍回「什么都没写」。主题元数据统一由 `process/topics.ts` 提供，消除加工侧（有 domain）与清单侧（有 created）的字段分叉。
+- **热层不再随每次重建整篇改写**：`MEMORY-INDEX.md` 去掉生成时间戳，时效列改为绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），并且渲染结果与磁盘一致时不写盘。此前一次「写了 0 份文档」的 `omem process` 也会产生整篇 diff（36+/36−），git 历史被时间戳和相对时间切碎。相对表述只保留在 `omem search` / `omem review` / MCP 的当场输出里。
 - **空格多词查询改为部分匹配**：`健康 膝盖` 这类查询先找同时含全部词的文档；没有时按命中词数返回部分匹配，并标明 partial。全词命中仍然排他。会话检索对 CLI / MCP 同样放宽；置信度印证仍是严格 AND。
-- **项目指纹与 topic 复用**：Cursor / Grok Build 的会话从目录名反解 cwd，再按 git remote 计算项目指纹（本机路径仍是 `~/.cursor/projects`）。DeepSeek 有 cwd 时同样走这套指纹，不再把路径字符串本身当项目 id。`omem process` 只把本项目的活文档全文交给模型；其他项目只给名字，并且禁止复用。没有项目指纹的会话不看这份词表。不升 `API_PROMPT_VERSION`，已经加工过的会话不会因此重跑。
+- **项目指纹与 topic 复用**：Cursor / Grok Build 的会话从目录名反解 cwd，再按 git remote 计算项目指纹（本机路径仍是 `~/.cursor/projects`）。DeepSeek 有 cwd 时同样走这套指纹，不再把路径字符串本身当项目 id。`omem process` 只把本项目的活文档全文交给模型；其他项目只给名字，并且禁止复用。没有项目指纹的会话不看这份词表。不升 `API_PROMPT_VERSION`，已经加工过的会话不会因此重跑；代价是存量 topic 名字不会被这次改动重新收敛，只能靠后续加工自然对齐。
 - **当场记住与会话整理拆开**：`save_memory` 与 `omem add` 相同（topic + 正文，`source=manual`，置信度 0.9），不再接收 `session_id` / `evidence`，也不把当前对话标成已吸收。已采集会话写成活文档只推荐 `omem process`。抽取提示允许结论来自助手回复，引文仍必须是用户原句，对不上仍是 0.35。
 
 ## [0.6.0] - 2026-11-23

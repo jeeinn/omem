@@ -6,7 +6,7 @@
 import { openCtx } from '../core/ctx.js';
 import { deleteTopic, findByTopic, listEntries } from '../core/store.js';
 import type { Located } from '../core/store.js';
-import { generateMemoryIndex } from '../core/lifecycle.js';
+import { refreshViews } from '../process/guide.js';
 import { appendLog } from '../core/log.js';
 import { UsageError } from '../core/util.js';
 import { flagStr, flagBool } from '../cli-args.js';
@@ -81,7 +81,7 @@ export async function cmdRedact(args: ParsedArgs): Promise<number> {
   const yes = flagBool(args.flags, 'yes');
   if (topic && source) throw new UsageError(USAGE);
   if (!topic && !source) throw new UsageError(USAGE);
-  const { home, index } = openCtx();
+  const { home, config, index } = openCtx();
   try {
     if (topic) {
       const loc = findByTopic(home, topic, { includeArchived: true });
@@ -93,7 +93,7 @@ export async function cmdRedact(args: ParsedArgs): Promise<number> {
       const ok = deleteTopic(home, topic);
       if (!ok) throw new UsageError(`Topic not found: ${topic}`);
       index.remove(topic);
-      generateMemoryIndex(home, index);
+      refreshViews(home, index, config);
       appendLog(home, 'redact', { topic });
       console.log(`Hard deleted: ${topic}`);
       printScope();
@@ -117,7 +117,7 @@ export async function cmdRedact(args: ParsedArgs): Promise<number> {
       deleteTopic(home, t);
       index.remove(t);
     }
-    generateMemoryIndex(home, index);
+    refreshViews(home, index, config);
     appendLog(home, 'redact', { source, count: topics.length });
     console.log(`Hard deleted ${topics.length} entries (source=${source}).`);
     printScope();

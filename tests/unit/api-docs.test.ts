@@ -1,8 +1,9 @@
 // 活文档语义测试（档 3 文档 §7）：证据锚定、自动 supersede、topic 同一性、增量合并。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { files } from '../../src/core/paths.js';
 import { OmemIndex } from '../../src/core/index.js';
 import { defaultConfig, saveConfig } from '../../src/core/config.js';
 import type { OmemConfig } from '../../src/core/config.js';
@@ -21,7 +22,7 @@ import { makeHome, cleanupHome, isolateAllCollectors } from './helpers.js';
  * 近似/撞车 topic 的记录通道是日志 + 总结提示（终端不逐条刷屏），
  * 这里读日志断言，而不是捕获 pipeline 的 console 输出。
  */
-function dupTopicEvents(h: string): { status: string; session?: string; note?: string }[] {
+function dupTopicEvents(h: string, status = 'possible-duplicate-topic'): { status: string; session?: string; note?: string; topic?: string; from_project?: string; to_project?: string }[] {
   return tailLog(h, 500)
     .map((l) => {
       try {
@@ -30,7 +31,7 @@ function dupTopicEvents(h: string): { status: string; session?: string; note?: s
         return null;
       }
     })
-    .filter((j) => j?.status === 'possible-duplicate-topic') as { status: string; session?: string; note?: string }[];
+    .filter((j) => j?.status === status) as { status: string; session?: string; note?: string; topic?: string; from_project?: string; to_project?: string }[];
 }
 
 let home: string;
@@ -342,6 +343,27 @@ describe('pipeline: 活文档提交（§7.3/§7.4 + O1）', () => {
     expect(page.relaxed).toBe(true);
   });
 
+  it('S1: 没有产出文档的运行不重写 MEMORY-INDEX（不产生空转提交）', async () => {
+    seedSession('s1', '## user\nplease deploy the new release thanks\n\n## assistant\nok', '2026-10-20T10:05:00.000Z');
+    index.catchUp();
+    const stub = await startStub(() => docReply([
+      { topic: 'release-doc', content: 'conclusion text', type: 'fact', domain: 'coding', evidence: ['please deploy the new release thanks'], tags: [] },
+    ]));
+    await runPipelineAsync(home, cfgFor(stub.base), index, {});
+    const path = files.memoryIndex(home);
+    const before = readFileSync(path, 'utf8');
+    const mtime = statSync(path).mtimeMs;
+
+    // 第二轮：模型返回 0 份，热层没有任何内容需要反映
+    seedSession('s2', '## user\nnothing durable in this one at all\n\n## assistant\nok', '2026-10-21T10:05:00.000Z');
+    index.catchUp();
+    const second = await runPipelineAsync(home, cfgFor(stub.base), index, { sessionId: 's2' });
+
+    expect(second.written).toHaveLength(0);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(statSync(path).mtimeMs).toBe(mtime);
+  });
+
   it('V28: slug variant (case/space) reuses the existing topic, no new doc', async () => {
     seedSession('s1', '## user\nfirst session about the release\n\n## assistant\nok', '2026-10-19T10:05:00.000Z');
     seedSession('s2', '## user\nsecond session about the release\n\n## assistant\nok', '2026-10-20T10:05:00.000Z');
@@ -438,9 +460,14 @@ describe('pipeline: 活文档提交（§7.3/§7.4 + O1）', () => {
     expect(docs).toHaveLength(1);
     expect(docs[0].entry.body).toContain('PHP notes stay here');
     expect(docs[0].entry.fm.project).toBe('proj-a');
-    expect(second.duplicateTopics).toBe(1);
-    const dup = dupTopicEvents(home);
-    expect(String(dup[0].note)).toContain('not overwritten');
+    // 这类跳过是「没写」，不是「可能重复」：单独计数，日志用另一个事件名。
+    expect(second.skippedForeignTopic).toBe(1);
+    expect(second.duplicateTopics).toBe(0);
+    const skipped = dupTopicEvents(home, 'cross-project-topic-reused');
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0].topic).toBe('php');
+    expect(skipped[0].from_project).toBe('proj-a');
+    expect(skipped[0].to_project).toBe('proj-b');
     const otherReq = JSON.parse(stub.requests[1].body);
     expect(otherReq.messages[1].content).toContain('- php (coding, proj-a)');
     expect(otherReq.messages[1].content).toContain('do not reuse these slugs');
