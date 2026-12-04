@@ -34,7 +34,7 @@ export interface EntryRow {
   summary: string;
   size: number;
   mtime_ms: number;
-  /** 命中词数（仅查询结果上有）。越大越相关。 */
+  /** 命中词数（仅查询结果上有）。只作解释量，不决定顺序——顺序由 idf 加权得分决定。 */
   rank?: number | null;
 }
 

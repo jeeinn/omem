@@ -67,9 +67,12 @@ describe('search_memory: structured evidence and timestamps', () => {
     }
   });
 
-  it('rank and confidence copy no longer claims bm25 or a truth probability', async () => {
+  it('rank and confidence copy state the idf weighting and no truth probability', async () => {
     const props = searchSchema().properties.hits.items.properties as any;
-    expect(props.rank.description).toContain('not bm25');
+    // v0.8.0 起排序就是 BM25 家族（b=0），文案不能再自称「not bm25」；
+    // 但必须写明它是 idf 加权的子串匹配，且 rank 只是命中词数、不是排序键。
+    expect(props.rank.description).toContain('idf-weighted');
+    expect(props.rank.description).not.toContain('not bm25');
     expect(props.confidence.description).toContain('not a probability');
     const saveProps = buildTools({}).find((t) => t.name === 'save_memory')!.outputSchema as any;
     expect(saveProps.properties.confidence.description).toContain('not a probability');
