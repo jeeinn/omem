@@ -12,7 +12,7 @@ import { OmemIndex } from '../../src/core/index.js';
 import { commitEntry } from '../../src/core/commit.js';
 import { defaultConfig } from '../../src/core/config.js';
 import { updateTopic } from '../../src/core/store.js';
-import { searchEntriesPage } from '../../src/core/search.js';
+import { searchEntriesPage, idf, tfWeight } from '../../src/core/search.js';
 import { makeHome, cleanupHome } from './helpers.js';
 
 let home: string;
@@ -126,6 +126,26 @@ describe('ranking: 确定性', () => {
     const first = seq();
     expect(seq()).toBe(first);
     expect(seq()).toBe(first);
+  });
+});
+
+describe('ranking: 打分函数的可复算性（白盒）', () => {
+  it('idf 对 df 单调递减，且任何 df 下都为正', () => {
+    // raw 形式 ln((N-df+0.5)/(df+0.5)) 在 df > N/2 时会转负，这条钉住 Lucene 形式。
+    const n = 100;
+    let prev = Number.POSITIVE_INFINITY;
+    for (const df of [1, 2, 5, 25, 50, 99, 100]) {
+      const v = idf(n, df);
+      expect(v).toBeGreaterThan(0);
+      expect(v).toBeLessThan(prev);
+      prev = v;
+    }
+  });
+
+  it('tfWeight 在 tf=1 时归一为 1，且饱和不线性增长', () => {
+    expect(tfWeight(1)).toBeCloseTo(1, 10);
+    expect(tfWeight(40) / tfWeight(3)).toBeLessThan(1.6);
+    expect(tfWeight(400) / tfWeight(40)).toBeLessThan(1.05);
   });
 });
 

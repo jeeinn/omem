@@ -1,6 +1,8 @@
-// 检索引擎（B 阶段：内存扫描 + 确定性排序；规格 §8 / 重构方案 §12）。
-// 语料量级下暴力子串匹配是 1–2ms，不建倒排、不用 bm25：
-// 排序规则必须是可解释、可复算的——命中词数 → 置信度（stale × weight）→ last_confirmed。
+// 检索引擎（内存扫描 + 确定性排序；规格 §8 / 重构方案 §12）。
+// 语料量级下暴力子串匹配是 1–2ms，不建倒排表、不建持久索引：
+// 排序规则必须是可解释、可复算的——idf 加权的子串匹配（BM25 在 b=0 时的退形式）
+// → 置信度乘子（stale × weight）→ 命中词数 → last_confirmed → topic（全序）。
+// `df` 逐查询现算：中文查询词是任意子串、词表无界，预建 df 等于建 n-gram 倒排表。
 // D2：`verified` 已删，排序里也没有它：信任只剩 confidence 一个数字。
 // 会话只搜 `## user` 证据域：assistant 段不能当证据，也不该出现在检索结果里。
 import type { OmemIndex, EntryRow } from './index.js';
@@ -52,6 +54,48 @@ interface Ranked {
 }
 
 /**
+ * 打分参数集中一处：可复算、可对照，禁止散落在表达式里。
+ *
+ * `k1`：tf 饱和速度。1.6 来自对 5 条判据（词频/降权双向/置信度优先/堆词护栏）的参数扫描，
+ * 文献默认的 1.2 在词频用例上不通过。见 `docs/omem-v0.8.0-检索排序改造.md` §4。
+ *
+ * `wTitle` 是 2 而不是 3：`title = deriveTitle(body)` 取正文首行，而 `lower` 是整篇正文，
+ * 标题命中会被 body 再计一次，**净效果 2 + 1 = 3**。改成 3 会让标题权重变成 4×。
+ *
+ * 由此产生的显式决定：tf 的上界（k1+1 = 2.6）大于置信度的乘子域（1.65），所以词频可以
+ * 压过置信度。相关度是一阶信号，置信度是乘子；堆词由饱和上界兜住（200 次重复只比 3 次
+ * 高 1.5×，配低置信度无法反超）。
+ */
+const RANK = { k1: 1.6, wTitle: 2, wTags: 2, wBody: 1, confFloor: 0.5 } as const;
+
+/**
+ * Lucene 形式的 idf：`+1` 保证恒 > 0。
+ *
+ * 不能用 raw 形式 `ln((N - df + 0.5) / (df + 0.5))`：df > N/2 时会转负，
+ * 常见词会拿到负贡献，把分数推到 0 以下。
+ *
+ * 导出是为了让「可复算」可测：调用方与测试可以用同一个函数核对分数。
+ */
+export function idf(n: number, df: number): number {
+  return Math.log(1 + (n - df + 0.5) / (df + 0.5));
+}
+
+/**
+ * tf 饱和：`b = 0` 时 BM25 的退形式。
+ *
+ * `tf = 1` 时正好是 1.0——「正文出现一次 = 1 分」，所以字段权重可以按「等价正文次数」读。
+ * 上界是 `k1 + 1 = 2.6`，出现 40 次与出现 400 次的差别被压到 1.03×。
+ */
+export function tfWeight(tf: number): number {
+  return (tf * (RANK.k1 + 1)) / (tf + RANK.k1);
+}
+
+/** 分数先量化到 1e-6 再比较：`Math.log` 是近似实现，跨 Node/OS 末位可能不同。 */
+function quantize(x: number): number {
+  return Math.round(x * 1e6) / 1e6;
+}
+
+/**
  * 过滤 + 打分 + 排序（唯一裁决点）。
  *
  * `rows` 由调用方提供：当前索引走 `index.rows()`，as_of 走 git 时点快照。
@@ -60,6 +104,10 @@ interface Ranked {
  * 而排序只在「有查询词」时才需要——纯 topic 查询按 created 倒序，与历史口径一致。
  *
  * `matchAll` 只在 OR 回退时传 false：命中任意一个 token 即保留，`hits` 仍用于排序。
+ *
+ * 两遍遍历：第一遍过滤 + 字段词频 + 累计 df，第二遍做成员判定与打分。
+ * df 的统计域是「过滤后、成员判定前」的语料（BM25 的 collection 语义），
+ * 所以第一遍**不能**像旧实现那样在 AND 落空时 `break`——那会让 df 系统性少计。
  */
 function rank(
   rows: { row: EntryRow; lower: string }[],
@@ -68,7 +116,10 @@ function rank(
   staleWeight: number,
   matchAll = true,
 ): Ranked[] {
-  const out: Ranked[] = [];
+  const T = tokens.length;
+  const stats: { row: EntryRow; hits: number; tf: number[] }[] = [];
+  const df = new Array<number>(T).fill(0);
+
   for (const { row, lower } of rows) {
     if (q.status && q.status.length > 0) {
       if (!q.status.includes(row.status)) continue;
@@ -79,28 +130,56 @@ function rank(
     if (q.domain && row.domain !== q.domain) continue;
     if (q.project && (row.project ?? '') !== q.project) continue;
 
-    let hits = 0;
-    if (tokens.length > 0) {
-      const haystack = `${row.title}\n${lower}\n${row.tags}`.toLowerCase();
-      let all = true;
-      for (const t of tokens) {
-        if (haystack.includes(t)) hits++;
-        else if (matchAll) {
-          all = false;
-          break;
-        }
-      }
-      if (matchAll && !all) continue;
-      if (!matchAll && hits === 0) continue;
+    if (T === 0) {
+      stats.push({ row, hits: 0, tf: [] });
+      continue;
     }
 
-    const weight = row.status === 'stale' ? staleWeight : 1;
-    out.push({ row, hits, score: hits * 1000 + row.confidence * weight * 100 });
+    // 字段分开算，不再拼成一个 haystack：标题/标签的权重需要各自可见。
+    const lowerTitle = row.title.toLowerCase();
+    const lowerTags = row.tags.toLowerCase();
+    const tf = new Array<number>(T).fill(0);
+    let hits = 0;
+    for (let i = 0; i < T; i++) {
+      const t = tokens[i];
+      const v =
+        RANK.wTitle * countOccurrences(lowerTitle, t) +
+        RANK.wTags * countOccurrences(lowerTags, t) +
+        RANK.wBody * countOccurrences(lower, t);
+      if (v > 0) {
+        tf[i] = v;
+        hits++;
+        df[i]++;
+      }
     }
+    stats.push({ row, hits, tf });
+  }
+
+  const n = stats.length;
+  const idfs = tokens.map((_, i) => idf(n, df[i]));
+
+  const out: Ranked[] = [];
+  for (const s of stats) {
+    if (T > 0) {
+      // 与旧实现的 `all` 标志等价：AND 要求每个 token 都命中，OR 要求至少一个。
+      if (matchAll ? s.hits !== T : s.hits === 0) continue;
+    }
+    let sum = 0;
+    for (let i = 0; i < T; i++) {
+      if (s.tf[i] > 0) sum += idfs[i] * tfWeight(s.tf[i]);
+    }
+    const weight = s.row.status === 'stale' ? staleWeight : 1;
+    out.push({ row: s.row, hits: s.hits, score: quantize(sum * (RANK.confFloor + s.row.confidence * weight)) });
+  }
+
+  // 四键全序：末位用 topic（唯一身份）把 readdir 序彻底排除在排序之外。
   out.sort((a, b) => {
-    if (b.hits !== a.hits) return b.hits - a.hits;
     if (b.score !== a.score) return b.score - a.score;
-    return (b.row.last_confirmed || '').localeCompare(a.row.last_confirmed || '');
+    if (b.hits !== a.hits) return b.hits - a.hits;
+    return (
+      (b.row.last_confirmed || '').localeCompare(a.row.last_confirmed || '') ||
+      a.row.topic.localeCompare(b.row.topic)
+    );
   });
   return out;
 }
