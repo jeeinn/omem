@@ -200,6 +200,9 @@ function renderHeader(): string[] {
     'Each topic has one living document, and the topic is also the document name. Writing to an existing topic overwrites it (git keeps the previous version); do not invent a second name for the same subject.',
     'Two sections: `## Projects` lists sessions not yet distilled, grouped by project fingerprint; `## Topics` lists living documents. A project fingerprint is not a topic name.',
     '- Distill this list with `omem process` after `omem sync`. Do not absorb these sessions with `save_memory`.',
+    // F-05 冷启动引导：sync 只采原文、不产结论；没蒸馏就没有可搜的活文档。给 Agent 两个出口——
+    // 原文检索立刻可用，蒸馏配置是可选档（默认关），不推翻上面「save_memory 只记显式」的口径。
+    '- These sessions stay invisible to living-document search until distilled: `omem sync` writes no conclusions. `omem search --sessions` finds raw text meanwhile; `omem process --setup` explains the optional model setup (off by default).',
     `- ${RULE_EVIDENCE}.`,
     '- Sessions are listed by bare `session_id`. Copies that share one `## user` fingerprint collapse to `(same-user-text: N)`; assistant answers may still differ.',
     '- Judged no-value? Record it with `omem skip <session-id>` so it leaves this list for good.',
