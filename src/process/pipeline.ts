@@ -15,6 +15,7 @@ import {
   prepareDialogue,
   readStoredSession,
   sessionKey,
+  suggestSearchPhrases,
   splitSessionKey,
   updateSessionApiState,
   writeSessionFile,
@@ -103,6 +104,11 @@ export interface RunReport {
    * 只给 `omem sync --verbose` 用：默认总结不列明细，但「到底采了哪几条」总得有个入口。
    */
   ingested?: { agent: string; session_id: string; messages: number; project_fp: string }[];
+  /**
+   * F-01：本批 user 段里可逐字 grep 命中的高频短语，最多 3 条。
+   * 只用于 sync 结束的「试试搜这个」引导；不写盘、不进 MCP 结构。
+   */
+  suggestions?: string[];
 }
 
 /** 显式 --tier 优先。rules 已从产品路径移除，残留配置按 agent 处理。 */
@@ -534,6 +540,8 @@ function ingest(
 ): void {
   const total = digests.length;
   report.ingested = report.ingested ?? [];
+  // F-01：本批建议查询在 dry-run 下也算（digest 还在、零写盘），给用户预览会搜什么。
+  report.suggestions = suggestSearchPhrases(digests.map((d) => prepareDialogue(d).body));
   for (let i = 0; i < digests.length; i++) {
     const digest = digests[i];
     onProgress?.('Writing sessions', i + 1, total);

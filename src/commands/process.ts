@@ -7,6 +7,8 @@ import { findRemovedConfigKeys } from '../core/config.js';
 import { files } from '../core/paths.js';
 import { createRunProgress } from '../cli-progress.js';
 import { flagBool, flagStr, flagNum } from '../cli-args.js';
+import { buildSetupLines } from '../process/setup.js';
+import { isLoopbackBase, probeModels, resolveApiConfig } from '../process/api.js';
 import type { ParsedArgs } from '../cli-args.js';
 
 /** API 加工结束时的总结和下一步。 */
@@ -65,6 +67,24 @@ export async function cmdProcess(args: ParsedArgs): Promise<number> {
 
   const { home, config, index } = openCtx();
   try {
+    // F-04：--setup 是只读向导，打印建议片段后直接返回——不调 runApiProcess、不写 config.toml。
+    // 非 dry-run 且端点为本机时可探测一次 /v1/models 预填 model；探测失败不报错（向导不是执行）。
+    if (flagBool(args.flags, 'setup')) {
+      const dryRun = flagBool(args.flags, 'dry-run');
+      const base = (process.env.OMEM_API_BASE ?? config.api.base).replace(/\/+$/, '');
+      let probedModels: string[] | undefined;
+      if (!dryRun && isLoopbackBase(base) && !(process.env.OMEM_API_MODEL ?? config.api.model)) {
+        try {
+          const cfg = resolveApiConfig(config, process.env, { base });
+          probedModels = await probeModels(cfg);
+        } catch {
+          // 端点没起或探测失败：向导仍给出可复制的命令，不把它当错误。
+        }
+      }
+      for (const line of buildSetupLines(config, process.env, { dryRun, probedModels })) console.log(line);
+      return 0;
+    }
+
     const opts = {
       since: flagStr(args.flags, 'since'),
       sessionId: flagStr(args.flags, 'session'),

@@ -43,6 +43,30 @@ describe('omem sync summary', () => {
   });
 });
 
+describe('omem sync summary: suggested queries from this batch', () => {
+  it('prints up to three verbatim user phrases as ready-to-run searches', () => {
+    const text = runSummaryLines(report({
+      suggestions: ['docker 镜像拉取失败', '连接池上限 20', 'refresh token 失效'],
+    }), false).join('\n');
+    expect(text).toContain('Try searching');
+    expect(text).toContain('docker 镜像拉取失败');
+    expect(text).toContain('refresh token 失效');
+    expect(text).toMatch(/omem search "docker 镜像拉取失败"/);
+  });
+
+  it('prints nothing when there are no suggestions', () => {
+    const text = runSummaryLines(report(), false).join('\n');
+    expect(text).not.toContain('Try searching');
+  });
+
+  it('never suggests a query containing a newline or metadata fence', () => {
+    const text = runSummaryLines(report({
+      suggestions: ['正常短语', '## user\n坏短语'],
+    }), false).join('\n');
+    expect(text).not.toContain('## user');
+  });
+});
+
 describe('omem process summary', () => {
   it('pending queue suggests continuing with omem process', () => {
     const text = processSummaryLines(

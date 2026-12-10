@@ -378,6 +378,45 @@ export function evidenceUserText(body: string): string {
 }
 
 /**
+ * F-01：从本批会话正文里抽「可逐字 grep 命中」的短语，作为 sync 结束时的建议查询。
+ *
+ * 约束（与 AGENTS.md 的克制原则一致）：
+ * - 只读 `## user` 段——复用 evidenceUserText，assistant 段永不作候选；
+ * - 零语义裁定：不分词、不改写、不翻译。候选是原句按标点切出的连续片段，
+ *   因此一定是原文逐字子串，用户复制去 `omem search` 一定能命中自己的话；
+ * - 跨会话出现次数优先，同一短语只出一次；结果按 (次数降序, 文本升序) 全序，确定性；
+ * - 不返回元数据围栏、命令、过短碎片——这些当查询只会零命中。
+ */
+const SUGGEST_SPLIT = /[，。！？；：、,.!?;:\s]+/;
+const SUGGEST_NOISE = /^(conversation info|additional data|system reminder|namespace|example)/i;
+const SUGGEST_CMD = /^(npm |npx |git |cd |powershell|bash|omem |sudo |curl |docker |ssh )/i;
+// 纯虚词/语气词碎片当查询只会零命中；复用 query-tokens 的单字集合，保持零依赖。
+const SUGGEST_PARTICLES = new Set([...'的吗了呢吧啊呀嘛的了是在和与或我你他']);
+
+export function suggestSearchPhrases(bodies: string[], limit = 3): string[] {
+  const count = new Map<string, number>();
+  for (const body of bodies) {
+    const seen = new Set<string>();
+    for (const raw of evidenceUserText(body).split(SUGGEST_SPLIT)) {
+      const phrase = raw.trim();
+      const len = [...phrase].length;
+      if (len < 4 || len > 40) continue;
+      if (SUGGEST_NOISE.test(phrase) || SUGGEST_CMD.test(phrase)) continue;
+      if (phrase.includes('`') || phrase.includes('#') || phrase.includes('<')) continue;
+      const chars = [...phrase];
+      if (chars.filter((c) => SUGGEST_PARTICLES.has(c)).length / chars.length > 0.5) continue;
+      if (seen.has(phrase)) continue; // 同一次会话内重复不加分
+      seen.add(phrase);
+      count.set(phrase, (count.get(phrase) ?? 0) + 1);
+    }
+  }
+  return [...count.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([phrase]) => phrase);
+}
+
+/**
  * v0.5.0 S1-a：只读去噪提示，供 Agent 判断「十几轮里哪句话是稳定事实」。
  *
  * 刻意不叫 `extractClaims`：omem 不做语义裁定（AGENTS.md「语义归 Agent」），

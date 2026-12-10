@@ -46,7 +46,7 @@ const COMMANDS: Record<string, Command> = {
   },
   process: {
     desc: 'Drain the optional API queue into living documents (no collectors)',
-    usage: 'omem process [--since 7d|YYYY-MM-DD] [--session <id>] [--dry-run] [--base URL] [--model X] [--limit N]',
+    usage: 'omem process [--setup] [--dry-run] [--since 7d|YYYY-MM-DD] [--session <id>] [--base URL] [--model X] [--limit N]',
     run: cmdProcess,
   },
   skip: {

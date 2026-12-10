@@ -46,6 +46,15 @@ export function runSummaryLines(report: RunReport, dryRun: boolean, verbose = fa
 
   lines.push('');
   lines.push('Next');
+  // F-01：给出本批用户原话里可逐字命中的短语，让「sync 完不知道搜什么」有个直接出口。
+  // 只列纯短语（拒绝换行/元数据围栏），每条都是原文子串；没有候选就什么都不说。
+  const suggestions = (report.suggestions ?? []).filter(
+    (s) => s && !/[\n\r]/.test(s) && !/^#{1,6}\s/.test(s),
+  );
+  if (suggestions.length > 0) {
+    lines.push('  Try searching (verbatim phrases from this batch):');
+    for (const s of suggestions) lines.push(`    omem search "${s}"`);
+  }
   if (dryRun) lines.push('  Drop --dry-run to write sessions and PROCESS.md.');
   else if (topics + unassigned > 0) {
     // 按当前水位给一条真能跑的命令：只说「drain the queue」等于让用户自己猜批量大小。
