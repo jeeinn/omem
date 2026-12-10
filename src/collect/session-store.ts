@@ -387,9 +387,25 @@ export function evidenceUserText(body: string): string {
  * - 跨会话出现次数优先，同一短语只出一次；结果按 (次数降序, 文本升序) 全序，确定性；
  * - 不返回元数据围栏、命令、过短碎片——这些当查询只会零命中。
  */
-const SUGGEST_SPLIT = /[，。！？；：、,.!?;:\s]+/;
-const SUGGEST_NOISE = /^(conversation info|additional data|system reminder|namespace|example)/i;
+// 引号与破折号也作切分符：真实语料里 `--setup'`、`'omem`、`——把…` 会粘成不可搜碎片。
+// 注意：`-` / `_` 不做通用切分符——`npm install -g` 要靠空格切开后整段过滤，
+// 直接按 `-` 切会把 `npm install` 也拆碎。破折号（——/–）单独切，短横线交给 flag 规则。
+const SUGGEST_SPLIT = /[\s，。！？；：、,.!?;:<>≤≥≈≠'"“”「」『』《》〔〕\[\]()（）—–→←⇒/\\|｜§@*~^+=·、。①②③④⑤⑥⑦⑧⑨⑩⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽]+/;
+const SUGGEST_NOISE = /^(conversation|info|additional|data|system|reminder|namespace|example)/i;
 const SUGGEST_CMD = /^(npm |npx |git |cd |powershell|bash|omem |sudo |curl |docker |ssh )/i;
+// F-01 真实语料补充：切分后独立的 CLI flag、纯数字/年份、纯标点串都不可当查询。
+// SUGGEST_CMD 只挡行首整条命令，挡不住 `tsc --noEmit` 切成独立片段后的 `--noEmit`。
+const SUGGEST_FLAG = /^--?[A-Za-z][\w-]*$/;
+const SUGGEST_NUMERIC = /^[+-]?\d+(?:\.\d+)?$/;
+// UUID / 长十六进制是消息 ID，不是可记忆短语。
+const SUGGEST_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 短数值片段（1-2ms / 100-500 / 100% / v0.8.0）当查询只会零命中。
+// 这里只挡「短且含数字」的片段；中文短语里的数字（如「连接池上限 20」）已被空格切分成独立词。
+const SUGGEST_SHORT_NUMERIC = /^(?=.*\d)[\w.%+-]{1,10}$/;
+// 列表编号粘连：`1护栏一条`、`4个方向` 的数字前缀应切掉；中文短语的数字多在词尾。
+const SUGGEST_LEADING_NUM = /^\d+(?=[\u3400-\u9fff])/;
+// 不含任何字母/数字/CJK 的碎片（`====`、`----`）——凭标点搜不到记忆。
+const SUGGEST_NO_CONTENT = /^[^A-Za-z0-9\u3400-\u9fff]+$/;
 // 纯虚词/语气词碎片当查询只会零命中；复用 query-tokens 的单字集合，保持零依赖。
 const SUGGEST_PARTICLES = new Set([...'的吗了呢吧啊呀嘛的了是在和与或我你他']);
 
@@ -398,10 +414,12 @@ export function suggestSearchPhrases(bodies: string[], limit = 3): string[] {
   for (const body of bodies) {
     const seen = new Set<string>();
     for (const raw of evidenceUserText(body).split(SUGGEST_SPLIT)) {
-      const phrase = raw.trim();
+      // 列表编号粘连时切掉数字前缀；切后仍是原文逐字子串，不破坏可 grep 契约。
+      const phrase = raw.trim().replace(SUGGEST_LEADING_NUM, '');
       const len = [...phrase].length;
       if (len < 4 || len > 40) continue;
       if (SUGGEST_NOISE.test(phrase) || SUGGEST_CMD.test(phrase)) continue;
+      if (SUGGEST_FLAG.test(phrase) || SUGGEST_NUMERIC.test(phrase) || SUGGEST_UUID.test(phrase) || SUGGEST_SHORT_NUMERIC.test(phrase) || SUGGEST_NO_CONTENT.test(phrase)) continue;
       if (phrase.includes('`') || phrase.includes('#') || phrase.includes('<')) continue;
       const chars = [...phrase];
       if (chars.filter((c) => SUGGEST_PARTICLES.has(c)).length / chars.length > 0.5) continue;
