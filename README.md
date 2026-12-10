@@ -78,16 +78,19 @@ Windows 上若 MCP 起不来，把客户端配置改成用 node 直接启动：`
 
 ## 快速开始
 
+**五分钟走通「记下来 → 搜得到」**（不需要任何模型）：
+
 ```bash
-omem install
-omem sync --since 30d
-omem review --ui                # 浏览器里勾选，一次提交
-omem review --confirm <topic>   # 也可以命令行过目单条（支持 topic1,topic2 批量）
+omem init                 # 建库（已在 ~/.omem）
+omem install             # 写入客户端 MCP 配置
+omem sync --since 30d    # 只采对话原文，不调用模型
 omem add "部署时 docker 镜像构建失败，改用国内源后恢复" --topic docker-build --type experience
-omem search "镜像拉取"
-omem backup remote git@github.com:you/omem-memory.git
-omem backup
+omem search "镜像拉取"   # 搜结论；搜原文加 --sessions
 ```
+
+注意 `sync` 只把原文放进 `sessions/`，**不会自动产出结论**。所以第 4 步的 `omem add` 是这条路径的关键：它当场写下一份活文档（等价于会话里说「记住」时 Agent 调 `save_memory`）。跳过它直接 `search`，大概率零命中——这时零结果提示会给出三个出口（搜原文 / 当场记 / 蒸馏会话）。
+
+过了五分钟再按需做：批量过目（`omem review --ui`）、用模型把历史会话蒸馏成结论（`omem process`，见下方 API 配置）、备份（`omem backup remote …` 后 `omem backup`）。冷启动时队列为空，`review --ui` 无处可审，不必放在第一段。
 
 `omem install` 默认只预选路径已核实的客户端。非交互环境要写 `omem install --target claude-code,cursor`。不在列表里的客户端用 `omem install --print-config generic`。千问办公（QwenWork）、豆包办公（Doubao）、DeepSeek Harness 与 Qoder IDE 的 MCP 配置在应用内部管理，没有可写文件：`omem install --target qwenwork,doubao,deepseek,qoder` 会打印应用内添加指引（设置 → 连接器 / MCP，或在会话里让 agent 添加 `omem serve`）。
 

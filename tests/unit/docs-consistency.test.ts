@@ -95,6 +95,36 @@ describe('docs: the collector list matches the registry', () => {
   });
 });
 
+describe('docs: the quick start is a zero-model five-minute hit path', () => {
+  // F-03：冷启动最常见的断点是「sync 完不知道为什么搜不到」。
+  // 快速开始必须把「记下来 → 搜得到」放在首屏，且不能把 review --ui 塞进
+  // 命中路径（冷启动时 PROCESS 队列为空，无处可审）。
+  const quickStart = README.slice(
+    README.indexOf('## 快速开始'),
+    README.indexOf('## 采集器支持列表'),
+  );
+  const firstBlock = quickStart.match(/```bash\r?\n([\s\S]*?)```/)?.[1] ?? '';
+
+  it('puts init → install → sync → search in the first command block', () => {
+    const commands = firstBlock
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('omem '))
+      .map((l) => l.split(/\s+/)[1]);
+    expect(commands).toEqual(['init', 'install', 'sync', 'add', 'search']);
+  });
+
+  it('keeps review --ui out of the first-hit path', () => {
+    expect(firstBlock).not.toContain('review --ui');
+    expect(quickStart).toContain('review --ui');
+  });
+
+  it('states that sync alone does not produce living documents', () => {
+    expect(quickStart).toMatch(/sync[^。]*不会自动产出结论/);
+    expect(quickStart).toContain('omem add');
+  });
+});
+
 describe('docs: v0.3 lifecycle, commit and delete semantics match the code', () => {
   it('ARCHITECTURE no longer claims writes are not committed', () => {
     // 2026-11-05 审计：只有 ARCHITECTURE 一侧过时，源码与 README 一直都是 auto_commit="session"。

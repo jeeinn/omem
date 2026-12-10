@@ -70,8 +70,23 @@ export function formatNoHits(ctx: NoHitsContext, opts: NoHitsOptions = {}): stri
     if (ctx.relaxed) {
       lines.push('Already relaxed to "any word matches" and still nothing — the words themselves are probably not in your memory.');
     }
-    if (opts.cli) lines.push('Tip: add --all to include archived entries.');
-    else lines.push('Tip: archived entries are excluded by default; pass status to include them.');
+    // F-02：零命中最常见的根因不是查询写错，而是 knowledge/ 里还没有活文档
+    // （sync 只采原文，必须 process 或当场 save_memory 才会产出结论）。
+    // 给三个可立即走的出口，避免「搜不到」成为流程断点。
+    // CLI 与 MCP 共用本函数，但出口要写成各自调用方真正能执行的形态。
+    lines.push('');
+    lines.push('Next options:');
+    if (opts.cli) {
+      lines.push('- Search raw session text: omem search --sessions "..." (only the ## user lines are indexed).');
+      lines.push('- Remember this now: omem add "<content>" --topic <name>.');
+      lines.push('- Distill collected sessions into notes: omem process (after omem sync; needs a model).');
+      lines.push('Tip: add --all to include archived entries.');
+    } else {
+      lines.push('- Search raw session text: search_memory(query, scope="sessions").');
+      lines.push('- Remember this now: save_memory(topic, content).');
+      lines.push('- Distill collected sessions: run omem process after omem sync (needs a model).');
+      lines.push('Tip: archived entries are excluded by default; pass status to include them.');
+    }
   }
   return lines;
 }
