@@ -67,20 +67,33 @@ All runs use an isolated temporary `OMEM_HOME`, synthetic Markdown fixtures, and
 - **Fail** means a product invariant or map honesty check broke — investigate before claiming “memory quality.”
 - A green suite does **not** mean omem matches commercial chat-memory systems or embedding RAG on long dialogues.
 
-## Findings from this suite (2026-12-26)
+## Real benchmark subset (LongMemEval cleaned)
+
+| Field | Value |
+| --- | --- |
+| Source | [xiaowu0162/longmemeval-cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (`longmemeval_s_cleaned.json`) |
+| Paper | [arXiv:2410.10813](https://arxiv.org/abs/2410.10813) (MIT) |
+| Subset | Stratified sample in `tests/eval/longmemeval/` — see `subset_meta.json` for seed, per-type caps, and compaction |
+| What we measure | **Session Recall@k**: after ingesting each haystack session as a living Markdown topic, does top-k search return any `answer_session_ids` topic? |
+| What we do **not** measure | Official LongMemEval LLM-as-judge answer accuracy / F1. No paid model APIs. |
+| How to run | `npm run eval:longmemeval` · also `tests/unit/longmemeval-retrieval.test.ts` |
+
+LoCoMo was considered second; this PR uses LongMemEval cleaned first (public JSON, session-level gold ids). Synthetic paper-memory cases remain as a **supplement** (`npm run eval:paper-memory`).
+
+## Findings from this suite (2026-12-26+)
 
 | Kind | Finding |
 | --- | --- |
-| Product behavior (documented) | After a knowledge update, a **stale** sibling that shares tokens can still appear in results; with default `stale_weight`, the updated active doc ranks first. Tests assert first hit + body, not exclusive topic sets. |
-| Evaluation / UX gap | Multi-token queries that fail strict AND fall back to **OR**. Shared English tokens such as `use` can leak weakly related docs. Prefer distinctive query nouns in abstention fixtures; product may later strip more English particles (keep scope small). |
-| Out of scope | Embedding RAG, Ebbinghaus forgetting, generative LoCoMo-style QA F1, official LongMemEval leaderboard numbers. |
+| Product behavior (documented) | After a knowledge update, a **stale** sibling that shares tokens can still appear in default search; with default `stale_weight`, the updated active doc ranks first and cooled hits are labeled `cooled (older note, lower search weight)`. History remains via `--all` / `--as-of` / `review` — not removed from the product surface. |
+| Product fix | Multi-token OR fallback drops English function words (`use`, `the`, …). Abstention case `never use ORM` must stay empty when only weakly related “use …” docs exist. Chinese OR fallback unchanged. |
+| Out of scope | Embedding RAG, Ebbinghaus forgetting, generative LoCoMo-style QA F1, official LongMemEval leaderboard numbers, paid/local model organization probes in this suite. |
 
 ## Improvement directions (not a feature roadmap)
 
 | Kind | Direction |
 | --- | --- |
 | Defect | If a supported case fails, fix the retrieval/lifecycle bug — do not widen product scope. |
-| Evaluation gap | Richer synthetic sets; optional local-model distillation probes (still unpaid / mockable); English particle handling for OR fallback. |
+| Evaluation gap | Keep expanding synthetic KU / temporal / abstention fixtures; model-organization probes only if they stay unpaid and offline without new product features. |
 | Stay out of scope | Vector DB, automatic forgetting curves, semantic contradiction merge, claiming official benchmark leaderboard numbers. |
 
 ---
@@ -93,13 +106,15 @@ All runs use an isolated temporary `OMEM_HOME`, synthetic Markdown fixtures, and
 
 ### 测了什么
 
-- 写入与读回、单跳召回、多跳**检索**（非语义综合）、同 topic 更新后的当前值、`as_of` 历史快照、零命中弃权、`stale` 降权与归档排除、置信度排序。
-- 本地合成语料上的 Recall@k（仅对该语料有意义）。
+- **真实集（主）**：LongMemEval cleaned 的分层子集 → omem **会话级 Recall@k**（把 haystack session 写入隔离 `OMEM_HOME`，用基准问题检索，对照 `answer_session_ids`）。**不是**官方 LLM judge 成绩。
+- **合成集（补充）**：写入与读回、单跳、多跳检索、知识更新、`as_of`、弃权、`stale` 降权、置信度排序与本地 Recall@k。
 - 映射表里必须保留 `partial` / `out_of_scope`，防止“假装跑了论文基准”。
 
 ### 怎么跑
 
 ```bash
+npx vitest run tests/unit/longmemeval-retrieval.test.ts
+npm run eval:longmemeval
 npx vitest run tests/unit/paper-memory-eval.test.ts
 npm run eval:paper-memory
 npm test && npm run smoke
@@ -110,6 +125,8 @@ npm test && npm run smoke
 通过 = 产品契约在合成夹具上成立。  
 通过 ≠ 通过 LongMemEval / LoCoMo / MADial 官方评测，≠ 具备 embedding RAG。
 
-本套件还记录了两处**诚实发现**：① 知识更新后，共享词的 `stale` 兄弟仍可能出现在结果里，默认降权下更新后的 active 排第一；② 多词查询 AND 失败后的 OR 回退，会因英文虚词（如 `use`）误召回——弃权夹具需用更独特的词。
+产品契约（本轮已钉住）：① 知识更新后，共享词的 `stale` 兄弟仍可出现在默认检索，但带 `cooled (older note, …)` 标注，active 更新文档排第一；历史入口不变。② OR 回退忽略英文虚词，`never use ORM` 一类弃权不再经 `use` 泄漏。
 
 细节与英文出处表见上文；机器可读映射见 `tests/eval/paper-memory-map.json`。
+
+**未做**：本地/mock 模型的「组织质量」探测——会引入新的评测面与依赖，超出本轮行为修复范围。

@@ -9,7 +9,7 @@ omem 是本地的个人 AI 记忆层：一条记忆一个 Markdown 文件，没�
 - Markdown 是事实源，Obsidian 里改完，下次访问会吸回索引
 - `omem backup` 用 git 做备份和跨机器同步；冲突只报告，不自动合并
 - 不自动删除。硬删只有 `omem redact`
-- **可逆遗忘**：`omem review --gc` 只把长期未过目的条目标 `stale`，检索时按 `×0.5` 降权（`src/core/search.ts` 的 `rank()`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或人工过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。MCP 命中行、CLI 检索与 `review` 都会显示 `not reviewed (cooled)`（`formatStaleness`）；`MEMORY-INDEX.md` 只列 active 条目，时效列用绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），内容没变就不重写，避免每次重建把整篇 diff 带进 git 历史。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
+- **可逆遗忘**：`omem review --gc` 只把长期未过目的条目标 `stale`，检索时按 `×0.5` 降权（`src/core/search.ts` 的 `rank()`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或人工过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。默认检索**仍会返回**冷却条目（例如知识更新后共享词的 stale 兄弟），但 MCP 命中行、CLI 检索与 `review` 会标注 `cooled (older note, lower search weight)`（`formatStaleness`），与未过目的 active 区分；完整历史仍可通过 `--all`、`--as-of` 与 `review` 查看。`MEMORY-INDEX.md` 只列 active 条目，时效列用绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），内容没变就不重写，避免每次重建把整篇 diff 带进 git 历史。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
 - MCP 默认暴露 `search_memory` / `save_memory` / `omem_status`（只读诊断：版本、存储路径、计数、采集器健康）
 
 分层、数据流和目录见 [技术架构](./ARCHITECTURE.md)。文档索引（Current vs Archive）见 [`docs/README.md`](./docs/README.md)；版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
@@ -101,7 +101,7 @@ CodeBuddy 的 MCP 配置在 `~/.codebuddy/mcp.json`（中文版 `~/.codebuddycn/
 MCP 侧三个容易踩空的点，现在都在协议里给出了：
 
 - `initialize` 会返回 `instructions`。当场「记住」用 `save_memory`（与 `omem add` 相同：topic + 正文，置信度 0.9，不引用尚未采集的当前对话）。已采集的会话整理成活文档只走 `omem process`。
-- `search_memory` 支持 `topic` 与 `status`。空格多词先找同一篇里含全部词的文档；没有这样的篇时按命中词数返回部分匹配，并标明 partial。只给 `topic` 就返回该主题的活文档（topic 本身就是句柄）。`as_of` 走只读历史视图——传 ISO 时间戳、`HEAD~N` 或 commit sha，检索的是那个时点提交进 git 的 Markdown，命中行带当时的正文与证据；`path` 是 `rev:path` 形式的 git 对象引用，磁盘上不存在，`revision` 是 `snapshot:<sha>`，**不能**当 `expected_revision` 写回。非 git 数据仓报后端不可用。CLI 对应 `omem search <query> --as-of <...>`。搜会话只认 `## user` 段——助手的回答不是证据，也不该被检索到。
+- `search_memory` 支持 `topic` 与 `status`。空格多词先找同一篇里含全部词的文档；没有这样的篇时按命中词数返回部分匹配，并标明 partial。OR 回退会丢掉英文虚词（如 `use` / `the`），避免弱相关误召回；中文分词与严格 AND 不变。只给 `topic` 就返回该主题的活文档（topic 本身就是句柄）。`as_of` 走只读历史视图——传 ISO 时间戳、`HEAD~N` 或 commit sha，检索的是那个时点提交进 git 的 Markdown，命中行带当时的正文与证据；`path` 是 `rev:path` 形式的 git 对象引用，磁盘上不存在，`revision` 是 `snapshot:<sha>`，**不能**当 `expected_revision` 写回。非 git 数据仓报后端不可用。CLI 对应 `omem search <query> --as-of <...>`。搜会话只认 `## user` 段——助手的回答不是证据，也不该被检索到。
 - `top_k` 声明并夹取在 1-20（省略时用 `config.toml` 的 `search.top_k`，它可配到 50）；响应固定给 `matched M · showing N`，能看出还有多少没返回。
 
 写入结论的路径（`save_memory` / `omem add`）默认各留**一笔本地提交**（`[process] auto_commit = "session"`，可设 `off` 关闭）；`omem sync` 一轮 run 一笔。只有 `omem backup` 才推送远端——它在拉取前会把未提交改动收成一次提交，冲突时保留本地版，远端版写成 `.conflict.md`。

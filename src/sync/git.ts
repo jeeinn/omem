@@ -69,6 +69,19 @@ export class GitBackend {
   }
 
   /**
+   * 保证本仓能提交。clone 下来的仓没有 init() 写过的 user.name/email；
+   * 云环境 / CI 又常无全局 git 身份 → autosave / 冲突收尾的 commit 会以
+   * 「Author identity unknown」失败，pull 退化成「Pull failed」且 conflicts=[]。
+   * 只在缺失时写入仓库级身份，不覆盖用户已设的值，也不碰全局配置。
+   */
+  private ensureIdentity(): void {
+    const name = gitTry(['config', '--get', 'user.name'], this.home);
+    if (!name.ok || !name.out) git(['config', 'user.name', 'omem'], this.home);
+    const email = gitTry(['config', '--get', 'user.email'], this.home);
+    if (!email.ok || !email.out) git(['config', 'user.email', 'omem@localhost'], this.home);
+  }
+
+  /**
    * 远端地址以 git 仓库的 origin 为唯一事实源（status() 同样如此）。
    * 不读 config.sync.git.remote——setRemote() 只改仓库不改内存配置，
    * 同一进程内先 setRemote 再 push 会拿到空 remote（曾导致推送静默跳过）。
@@ -131,6 +144,7 @@ export class GitBackend {
 
   push(report: SyncReport): void {
     this.ensureGit();
+    this.ensureIdentity();
     if (this.config.sync.auto_snapshot) {
       const { path } = runSnapshot(this.home);
       report.notes.push(`Pre-sync snapshot: ${path}`);
@@ -162,6 +176,7 @@ export class GitBackend {
 
   pull(report: SyncReport): void {
     this.ensureGit();
+    this.ensureIdentity();
     const remote = this.remoteUrl();
     if (!remote) {
       report.notes.push('No remote configured; skipping pull (omem backup remote <url>)');

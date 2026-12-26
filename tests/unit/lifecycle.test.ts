@@ -160,7 +160,10 @@ describe('lifecycle: 时效标注', () => {
   it('四种形态：reviewed / cooled / archived / not reviewed', () => {
     const base = { type: 'fact' as const, domain: 'd' };
     expect(formatStaleness(newFrontmatter({ ...base, topic: 'x', confirmations: 1 }))).toContain('reviewed');
-    expect(formatStaleness(newFrontmatter({ ...base, topic: 'x', status: 'stale' }))).toContain('cooled');
+    const cooled = formatStaleness(newFrontmatter({ ...base, topic: 'x', status: 'stale' }));
+    expect(cooled).toContain('cooled');
+    expect(cooled).toContain('older note');
+    expect(cooled).toContain('lower search weight');
     expect(formatStaleness(newFrontmatter({ ...base, topic: 'x', status: 'archived' }))).toContain('archived');
     expect(formatStaleness(newFrontmatter({ ...base, topic: 'x' }))).toContain('not reviewed');
   });
@@ -169,5 +172,13 @@ describe('lifecycle: 时效标注', () => {
     const fm = newFrontmatter({ topic: 'x', type: 'fact', domain: 'd', confirmations: 1, status: 'archived' });
     expect(formatStaleness(fm)).toContain('archived');
     expect(formatStaleness(fm)).not.toContain('reviewed');
+  });
+
+  it('cooled label stays distinct from plain not-reviewed active docs', () => {
+    const active = formatStaleness(newFrontmatter({ topic: 'a', type: 'fact', domain: 'd' }));
+    const cooled = formatStaleness(newFrontmatter({ topic: 'b', type: 'fact', domain: 'd', status: 'stale' }));
+    expect(active).toContain('not reviewed');
+    expect(active).not.toContain('cooled');
+    expect(cooled).toMatch(/cooled \(older note, lower search weight\)/);
   });
 });

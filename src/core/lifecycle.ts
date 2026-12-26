@@ -18,7 +18,11 @@ import { relTime, truncate, atomicWrite, nowIso } from './util.js';
 export function formatStaleness(fm: Frontmatter): string {
   if (fm.status === 'archived') return '— archived';
   if (fm.confirmations > 0) return `— reviewed ${relTime(fm.last_confirmed)}`;
-  if (fm.status === 'stale') return `— recorded ${relTime(fm.created)}, not reviewed (cooled)`;
+  // stale 仍进默认检索（× stale_weight），但必须一眼可辨：冷却旧注，不是当前活文档。
+  // 历史仍可通过 --all / --as-of / review 查看；不从默认面静默抹掉。
+  if (fm.status === 'stale') {
+    return `— cooled (older note, lower search weight); recorded ${relTime(fm.created)}`;
+  }
   return `— recorded ${relTime(fm.created)}, not reviewed`;
 }
 

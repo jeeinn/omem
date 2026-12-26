@@ -79,7 +79,7 @@
       "label": "Multi-session / multi-hop retrieval",
       "inspired_by": ["longmemeval", "locomo"],
       "omem_support": "partial",
-      "omem_mechanism": "Joined multi-token query falls back to OR with relaxed=true when no single doc has all tokens",
+      "omem_mechanism": "Joined multi-token query falls back to OR with relaxed=true when no single doc has all tokens; English function words (use/the/…) are dropped from the OR token set",
       "metric_note": "Retrieval of separate documents only. No cross-document semantic synthesis (Agent's job)."
     },
     {
@@ -87,8 +87,8 @@
       "label": "Knowledge updates / current value",
       "inspired_by": ["longmemeval"],
       "omem_support": "supported",
-      "omem_mechanism": "Same topic overwrite; git keeps history; default search returns latest body",
-      "metric_note": "Assert latest body; forbidden prior string absent from current hit."
+      "omem_mechanism": "Same topic overwrite; git keeps history; default search ranks latest active body first; stale siblings remain searchable but labeled cooled (older note)",
+      "metric_note": "Assert latest body; forbidden prior string absent from current hit; stale sibling may still appear after the active hit."
     },
     {
       "id": "temporal-recall",
@@ -150,6 +150,7 @@
   "fixtures": {
     "documents": [
       { "topic": "pref-editor", "domain": "coding", "content": "Editor preference: always use VS Code for TypeScript review", "confidence": 0.9 },
+      { "topic": "pref-editor-stale", "domain": "coding", "content": "Legacy editor note: always use Sublime for quick edits", "confidence": 0.9, "status": "stale" },
       { "topic": "pool-size", "domain": "ops", "content": "API connection pool size is 16 in staging", "confidence": 0.55 },
       { "topic": "pool-size-stale", "domain": "ops", "content": "Legacy note: connection pool size was 8", "confidence": 0.9, "status": "stale" },
       { "topic": "deploy-blue", "domain": "ops", "content": "Blue-green deploy keeps the idle color warm for 10 minutes", "confidence": 0.8 },
@@ -157,11 +158,14 @@
       { "topic": "coach-name", "domain": "health", "content": "Rehab coach Li Wei schedules Friday check-ins", "confidence": 0.55 },
       { "topic": "knee-plan", "domain": "health", "content": "Knee plan: wall sits every other day", "confidence": 0.55 },
       { "topic": "loan-apr", "domain": "finance", "content": "Car loan APR is 3.6 percent until 2026", "confidence": 0.55 },
+      { "topic": "notify-channel", "domain": "ops", "content": "Pager alerts go to #ops-alerts on weekday mornings", "confidence": 0.55 },
       { "topic": "archived-policy", "domain": "coding", "content": "Archived SQL policy: never use ORM", "confidence": 0.9, "status": "archived" }
     ],
     "overwrites": [
       { "topic": "pool-size", "domain": "ops", "content": "API connection pool size is 32 in staging", "confidence": 0.8 },
-      { "topic": "loan-apr", "domain": "finance", "content": "Car loan APR is 3.9 percent after 2027 refinance", "confidence": 0.55 }
+      { "topic": "loan-apr", "domain": "finance", "content": "Car loan APR is 3.9 percent after 2027 refinance", "confidence": 0.55 },
+      { "topic": "pref-editor", "domain": "coding", "content": "Editor preference: always use Zed for TypeScript review", "confidence": 0.9 },
+      { "topic": "notify-channel", "domain": "ops", "content": "Pager alerts go to #ops-critical after the rotation change", "confidence": 0.8 }
     ]
   },
   "cases": [
@@ -170,12 +174,12 @@
       "ability": "store-write",
       "assert": "topic_roundtrip",
       "topic": "pref-editor",
-      "body_contains": "VS Code"
+      "body_contains": "Zed"
     },
     {
       "id": "pm-ie-01",
       "ability": "ie-single-hop",
-      "query": "VS Code",
+      "query": "Zed",
       "expected_topics": ["pref-editor"],
       "k": 3
     },
@@ -215,12 +219,47 @@
       "forbidden_body_contains": "3.6 percent"
     },
     {
+      "id": "pm-ku-03",
+      "ability": "knowledge-update",
+      "query": "TypeScript review",
+      "expected_first_topic": "pref-editor",
+      "expected_body_contains": "use Zed",
+      "forbidden_body_contains": "use VS Code",
+      "note": "stale sibling pref-editor-stale may still match 'use'; active overwrite must rank first"
+    },
+    {
+      "id": "pm-ku-04",
+      "ability": "knowledge-update",
+      "query": "Pager alerts",
+      "expected_first_topic": "notify-channel",
+      "expected_body_contains": "#ops-critical",
+      "forbidden_body_contains": "#ops-alerts"
+    },
+    {
       "id": "pm-tr-01",
       "ability": "temporal-recall",
       "query": "connection pool size",
       "topic": "pool-size",
       "prior_body_contains": "pool size is 16",
       "current_body_contains": "pool size is 32",
+      "product_as_of_supported": true
+    },
+    {
+      "id": "pm-tr-02",
+      "ability": "temporal-recall",
+      "query": "Car loan APR",
+      "topic": "loan-apr",
+      "prior_body_contains": "3.6 percent",
+      "current_body_contains": "3.9 percent",
+      "product_as_of_supported": true
+    },
+    {
+      "id": "pm-tr-03",
+      "ability": "temporal-recall",
+      "query": "Pager alerts",
+      "topic": "notify-channel",
+      "prior_body_contains": "#ops-alerts",
+      "current_body_contains": "#ops-critical",
       "product_as_of_supported": true
     },
     {
@@ -242,7 +281,27 @@
       "query": "Archived SQL policy",
       "status": ["active"],
       "expected_topics": [],
-      "note": "Unique archived phrase; avoid shared English tokens like 'use' that OR-fallback can leak from other docs"
+      "note": "Archived phrase; status filter forces empty"
+    },
+    {
+      "id": "pm-abs-04",
+      "ability": "abstention",
+      "query": "never use ORM",
+      "expected_topics": [],
+      "note": "Regression: OR fallback must ignore English function word 'use' so pref-editor / pref-editor-stale do not leak"
+    },
+    {
+      "id": "pm-abs-05",
+      "ability": "abstention",
+      "query": "wall sits",
+      "domain": "finance",
+      "expected_topics": []
+    },
+    {
+      "id": "pm-abs-06",
+      "ability": "abstention",
+      "query": "月球基地氧气循环协议",
+      "expected_topics": []
     },
     {
       "id": "pm-forget-01",
@@ -263,16 +322,26 @@
       "ability": "ranking-ir",
       "query": "Blue-green deploy",
       "expected_first_topic": "deploy-blue"
+    },
+    {
+      "id": "pm-ku-stale-label",
+      "ability": "forgetting-exclusion",
+      "query": "connection pool",
+      "staleWeight": 0.5,
+      "expected_first_topic": "pool-size",
+      "expect_stale_sibling_topic": "pool-size-stale",
+      "note": "Default search may still return the cooled sibling after the active doc; label is cooled/older note. History remains via --all / --as-of / review."
     }
   ],
   "recall_at_k": {
     "k": 3,
     "queries": [
-      { "query": "VS Code", "relevant": ["pref-editor"] },
+      { "query": "Zed", "relevant": ["pref-editor"] },
       { "query": "wall sits", "relevant": ["knee-plan"] },
       { "query": "Car loan APR", "relevant": ["loan-apr"] },
       { "query": "Blue-green deploy", "relevant": ["deploy-blue"] },
-      { "query": "Rehab coach", "relevant": ["coach-name"] }
+      { "query": "Rehab coach", "relevant": ["coach-name"] },
+      { "query": "ops-critical", "relevant": ["notify-channel"] }
     ],
     "pass_threshold": 1.0,
     "note": "Local synthetic Recall@3 only. Not comparable to published LongMemEval/LoCoMo/MADial numbers."

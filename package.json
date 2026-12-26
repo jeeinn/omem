@@ -42,6 +42,7 @@
     "eval:search": "tsc -p tsconfig.json && node scripts/eval-search.mjs",
     "eval:capability": "tsc -p tsconfig.json && node scripts/eval-search-capability.mjs",
     "eval:paper-memory": "tsc -p tsconfig.json && node scripts/eval-paper-memory.mjs",
+    "eval:longmemeval": "tsc -p tsconfig.json && node scripts/eval-longmemeval-retrieval.mjs",
     "eval:quotes": "tsc -p tsconfig.json && node scripts/eval-quote-coverage.mjs",
     "test:watch": "vitest",
     "smoke": "npm run build && bash tests/smoke.sh",

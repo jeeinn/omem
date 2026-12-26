@@ -196,7 +196,7 @@ describe('paper-inspired behaviors (synthetic, offline)', () => {
     }
   });
 
-  it('forgetting-exclusion: stale_weight changes ranking; archive stays out of default search', () => {
+  it('forgetting-exclusion: stale_weight changes ranking; cooled siblings stay labeled; archive stays out', () => {
     for (const c of MAP.cases.filter((c: { ability: string }) => c.ability === 'forgetting-exclusion')) {
       const page = searchEntriesPage(index, {
         query: c.query,
@@ -204,6 +204,11 @@ describe('paper-inspired behaviors (synthetic, offline)', () => {
         staleWeight: c.staleWeight,
       });
       expect(page.rows[0]?.topic).toBe(c.expected_first_topic);
+      if (c.expect_stale_sibling_topic) {
+        const sibling = page.rows.find((r) => r.topic === c.expect_stale_sibling_topic);
+        expect(sibling).toBeDefined();
+        expect(sibling!.status).toBe('stale');
+      }
     }
     const archived = searchEntriesPage(index, {
       query: 'never use ORM',
@@ -211,6 +216,7 @@ describe('paper-inspired behaviors (synthetic, offline)', () => {
       staleWeight: config.process.stale_weight,
     });
     expect(archived.rows.map((r) => r.topic)).not.toContain('archived-policy');
+    expect(archived.matched).toBe(0);
   });
 
   it('ranking-ir: higher-confidence active doc outranks low-confidence draft on same cue', () => {

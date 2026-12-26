@@ -1,7 +1,7 @@
 // 中文查询规范化：整句必须能拆，显式空格不被再切。
-// 空格多词的 OR 回退在 search.ts，不在这里。
+// 空格多词的 OR 回退在 search.ts；orFallbackTokens 只服务那条路径。
 import { describe, it, expect } from 'vitest';
-import { queryTokens } from '../../src/core/query-tokens.js';
+import { orFallbackTokens, queryTokens } from '../../src/core/query-tokens.js';
 
 describe('query tokens: Chinese sentences are split, explicit spacing is not', () => {
   it('drops question words and particles from a full sentence', () => {
@@ -49,5 +49,24 @@ describe('query tokens: Chinese sentences are split, explicit spacing is not', (
   it('an empty or whitespace query yields no tokens', () => {
     expect(queryTokens('').tokens).toEqual([]);
     expect(queryTokens('   ').tokens).toEqual([]);
+  });
+});
+
+describe('orFallbackTokens: English function words drop out of OR only', () => {
+  it('drops use/the/and while keeping distinctive English nouns', () => {
+    expect(orFallbackTokens(['never', 'use', 'orm'])).toEqual(['never', 'orm']);
+    expect(orFallbackTokens(['deploy', 'and', 'the', 'pipeline'])).toEqual(['deploy', 'pipeline']);
+  });
+
+  it('keeps Chinese tokens and identifiers untouched', () => {
+    expect(orFallbackTokens(['工作', '项目'])).toEqual(['工作', '项目']);
+    expect(orFallbackTokens(['omem-global-install', 'and', 'mcp'])).toEqual([
+      'omem-global-install',
+      'mcp',
+    ]);
+  });
+
+  it('returns empty when every token is an English function word', () => {
+    expect(orFallbackTokens(['use', 'the', 'and'])).toEqual([]);
   });
 });
