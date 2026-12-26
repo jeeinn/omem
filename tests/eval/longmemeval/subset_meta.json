@@ -1,0 +1,33 @@
+{
+  "kind": "longmemeval-retrieval-subset",
+  "source": "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned",
+  "file": "longmemeval_s_cleaned.json",
+  "dataset_version_note": "cleaned release (HF xiaowu0162/longmemeval-cleaned); downloaded 2026-12-26",
+  "arxiv": "2410.10813",
+  "license": "MIT",
+  "paper_url": "https://arxiv.org/abs/2410.10813",
+  "sampling": {
+    "seed": 20261226,
+    "method": "stratified_by_question_type_plus_abstention",
+    "per_type_cap": 3,
+    "abstention_cap": 5,
+    "total": 23,
+    "counts": {
+      "abstention": 5,
+      "knowledge-update": 3,
+      "multi-session": 3,
+      "single-session-assistant": 3,
+      "single-session-preference": 3,
+      "single-session-user": 3,
+      "temporal-reasoning": 3
+    },
+    "compaction": "assistant turns without has_answer truncated to 600 chars; user and evidence turns kept full"
+  },
+  "metric": {
+    "name": "session_recall_at_k",
+    "k": 5,
+    "pass_threshold_non_abstention": 0.35,
+    "definition": "Non-abstention: hit if any top-k retrieved topic equals normalizeTopic(answer_session_id). Abstention: diagnostic only (related sessions exist in haystack; omem has no LLM judge).",
+    "not_official": "Does NOT run LongMemEval LLM-as-judge. Reports omem substring+idf retrieval only."
+  }
+}

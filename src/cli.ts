@@ -61,7 +61,7 @@ const COMMANDS: Record<string, Command> = {
   },
   search: {
     desc: 'Search memories (with freshness labels)',
-    usage: 'omem search <query> [--detail] [--all] [--sessions] [--domain X] [--project Y]',
+    usage: 'omem search <query> [--detail] [--all] [--sessions] [--domain X] [--project Y] [--as-of <ISO|HEAD~N|sha>]',
     run: cmdSearch,
   },
   review: {
@@ -113,7 +113,7 @@ function printHelp(): void {
   for (const [name, c] of Object.entries(COMMANDS)) {
     console.log(`  ${name.padEnd(12)} ${c.desc}`);
   }
-  console.log('\nQuick start: omem init → omem sync → omem install → omem search "<keyword>"');
+  console.log('\nQuick start: omem init → omem install → omem sync → omem add "<content>" --topic <name> → omem search "<keyword>"');
   console.log('Optional API drain: omem process [--dry-run] (after sync; does not scan collectors)');
   console.log('Docs: docs/README.md (Chinese index) · Per-command help: omem <command> --help');
 }

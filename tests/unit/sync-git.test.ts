@@ -125,25 +125,48 @@ describe.runIf(hasGit)('sync: GitBackend', () => {
     // home2 clone（clone 目标必须不存在或为空）
     home2 = join(root, 'home2');
     git(['clone', bare, home2], root);
-    const b2 = new GitBackend(home2, { sync: { git: { remote: bare }, auto_snapshot: false } });
+    // 复现云环境抖动：clone 仓无本地身份，且隔离全局 gitconfig。
+    // 旧实现 autosave commit 报 Author identity unknown → conflicts=[]。
+    const emptyCfg = join(root, 'empty.gitconfig');
+    writeFileSync(emptyCfg, '');
+    const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+    const prevSystem = process.env.GIT_CONFIG_SYSTEM;
+    process.env.GIT_CONFIG_GLOBAL = emptyCfg;
+    process.env.GIT_CONFIG_SYSTEM = emptyCfg;
+    try {
+      expect(() => git(['config', '--get', 'user.name'], home2)).toThrow();
+      const b2 = new GitBackend(home2, { sync: { git: { remote: bare }, auto_snapshot: false } });
 
-    // home1 改条目并推送（远端版）
-    addEntry(home1, '2026-10-15-e1', '远端修改的内容');
-    b1.push(report());
+      // home1 改条目并推送（远端版）——推送仍用 home1 已有身份
+      delete process.env.GIT_CONFIG_GLOBAL;
+      delete process.env.GIT_CONFIG_SYSTEM;
+      addEntry(home1, '2026-10-15-e1', '远端修改的内容');
+      b1.push(report());
+      process.env.GIT_CONFIG_GLOBAL = emptyCfg;
+      process.env.GIT_CONFIG_SYSTEM = emptyCfg;
 
-    // home2 本地未提交修改（本地版）
-    addEntry(home2, '2026-10-15-e1', '本地修改的内容');
+      // home2 本地未提交修改（本地版）
+      addEntry(home2, '2026-10-15-e1', '本地修改的内容');
 
-    const r = report();
-    b2.pull(r);
-    expect(r.conflicts.length).toBe(1);
-    expect(r.conflicts[0]).toContain('2026-10-15-e1.md');
-    // 本地版保留
-    const final = readFileSync(join(home2, 'knowledge', 'coding', '2026-10-15-e1.md'), 'utf8');
-    expect(final).toContain('本地修改的内容');
-    // 远端版另存
-    const conflict = readFileSync(join(home2, 'knowledge', 'coding', '2026-10-15-e1.md.conflict.md'), 'utf8');
-    expect(conflict).toContain('远端修改的内容');
+      const r = report();
+      b2.pull(r);
+      expect(r.conflicts.length).toBe(1);
+      expect(r.conflicts[0]).toContain('2026-10-15-e1.md');
+      // 本地版保留
+      const final = readFileSync(join(home2, 'knowledge', 'coding', '2026-10-15-e1.md'), 'utf8');
+      expect(final).toContain('本地修改的内容');
+      // 远端版另存
+      const conflict = readFileSync(join(home2, 'knowledge', 'coding', '2026-10-15-e1.md.conflict.md'), 'utf8');
+      expect(conflict).toContain('远端修改的内容');
+      // pull 补齐了仓库级身份
+      expect(git(['config', '--local', '--get', 'user.name'], home2)).toBe('omem');
+      expect(git(['config', '--local', '--get', 'user.email'], home2)).toBe('omem@localhost');
+    } finally {
+      if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+      if (prevSystem === undefined) delete process.env.GIT_CONFIG_SYSTEM;
+      else process.env.GIT_CONFIG_SYSTEM = prevSystem;
+    }
   });
 
   it('push with no remote commits locally and notes it (offline scenario)', () => {
@@ -173,7 +196,12 @@ describe.runIf(hasGit)('sync: GitBackend', () => {
     // 机器 B：独立 init（不是 clone！），设同一个 remote。
     // 两边 git 各自产生不相干的首提交 → 标准 pull 会报 unrelated histories。
     // omem 应自动检测并用 --allow-unrelated-histories 重试。
+    //
+    // 必须让 B 的 init 树与 A 不同：两边都是相同 .gitignore + 相同
+    // user.name/email + 相同提交说明，若落在同一秒会生成相同 SHA，
+    // 于是「无关历史」退化成普通 merge，本断言就会在云环境抖动失败。
     const home3 = makeHome();
+    writeFileSync(join(home3, '.omem-machine-id'), `machine-B-${Date.now()}-${Math.random()}`);
     const b3 = new GitBackend(home3, { sync: { git: { remote: bare }, auto_snapshot: false } });
     b3.init();
     b3.setRemote(bare); // init 只建本地仓，不设远端；这里手动设 remote 模拟"独立装好的电脑 B"

@@ -384,12 +384,14 @@ export function evidenceUserText(body: string): string {
  * - 只读 `## user` 段——复用 evidenceUserText，assistant 段永不作候选；
  * - 零语义裁定：不分词、不改写、不翻译。候选是原句按标点切出的连续片段，
  *   因此一定是原文逐字子串，用户复制去 `omem search` 一定能命中自己的话；
- * - 跨会话出现次数优先，同一短语只出一次；结果按 (次数降序, 文本升序) 全序，确定性；
- * - 不返回元数据围栏、命令、过短碎片——这些当查询只会零命中。
+ * - 跨会话出现次数优先，同一短语只出一次；并列时优先含 CJK 的片段，再按长度降序、
+ *   文本升序——避免 `omem` / `refresh` 这类短英文碎片挤掉有用中文；
+ * - 不返回元数据围栏、命令、过短碎片、脱敏残留——这些当查询只会零命中或泄漏占位符。
  */
 // 引号与破折号也作切分符：真实语料里 `--setup'`、`'omem`、`——把…` 会粘成不可搜碎片。
 // 注意：`-` / `_` 不做通用切分符——`npm install -g` 要靠空格切开后整段过滤，
 // 直接按 `-` 切会把 `npm install` 也拆碎。破折号（——/–）单独切，短横线交给 flag 规则。
+// `*` 仍作切分符（剥 markdown `**…**`），但切出的 `REDACTED` / `sk-ant-` 由 SUGGEST_REDACT 丢掉。
 const SUGGEST_SPLIT = /[\s，。！？；：、,.!?;:<>≤≥≈≠'"“”「」『』《》〔〕\[\]()（）—–→←⇒/\\|｜§@*~^+=·、。①②③④⑤⑥⑦⑧⑨⑩⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽]+/;
 const SUGGEST_NOISE = /^(conversation|info|additional|data|system|reminder|namespace|example)/i;
 const SUGGEST_CMD = /^(npm |npx |git |cd |powershell|bash|omem |sudo |curl |docker |ssh )/i;
@@ -406,6 +408,8 @@ const SUGGEST_SHORT_NUMERIC = /^(?=.*\d)[\w.%+-]{1,10}$/;
 const SUGGEST_LEADING_NUM = /^\d+(?=[\u3400-\u9fff])/;
 // 不含任何字母/数字/CJK 的碎片（`====`、`----`）——凭标点搜不到记忆。
 const SUGGEST_NO_CONTENT = /^[^A-Za-z0-9\u3400-\u9fff]+$/;
+// 脱敏残留：`sk-ant-***REDACTED***` 被 `*` 切开后的供应商前缀与占位符，绝不能进 Next 提示。
+const SUGGEST_REDACT = /REDACTED|^sk-ant-|^sk-$|^AKIA|^jwt|^PEM|^gh\*_/i;
 // 纯虚词/语气词碎片当查询只会零命中；复用 query-tokens 的单字集合，保持零依赖。
 const SUGGEST_PARTICLES = new Set([...'的吗了呢吧啊呀嘛的了是在和与或我你他']);
 
@@ -420,6 +424,7 @@ export function suggestSearchPhrases(bodies: string[], limit = 3): string[] {
       if (len < 4 || len > 40) continue;
       if (SUGGEST_NOISE.test(phrase) || SUGGEST_CMD.test(phrase)) continue;
       if (SUGGEST_FLAG.test(phrase) || SUGGEST_NUMERIC.test(phrase) || SUGGEST_UUID.test(phrase) || SUGGEST_SHORT_NUMERIC.test(phrase) || SUGGEST_NO_CONTENT.test(phrase)) continue;
+      if (SUGGEST_REDACT.test(phrase)) continue;
       if (phrase.includes('`') || phrase.includes('#') || phrase.includes('<')) continue;
       const chars = [...phrase];
       if (chars.filter((c) => SUGGEST_PARTICLES.has(c)).length / chars.length > 0.5) continue;
@@ -429,7 +434,16 @@ export function suggestSearchPhrases(bodies: string[], limit = 3): string[] {
     }
   }
   return [...count.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    // 次数 → 含 CJK 优先 → 更长优先 → 字典序（全序、确定性）。
+    .sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      const cjkA = /[\u3400-\u9fff]/.test(a[0]) ? 1 : 0;
+      const cjkB = /[\u3400-\u9fff]/.test(b[0]) ? 1 : 0;
+      if (cjkB !== cjkA) return cjkB - cjkA;
+      const lenDiff = [...b[0]].length - [...a[0]].length;
+      if (lenDiff !== 0) return lenDiff;
+      return a[0].localeCompare(b[0]);
+    })
     .slice(0, limit)
     .map(([phrase]) => phrase);
 }

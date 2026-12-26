@@ -7,6 +7,13 @@ dist/
 # 测试运行期数据（smoke 用）
 .omem-test/
 
+# LongMemEval 全量下载（仅提交 gzip 子集 + subset_meta.json）
+tests/eval/longmemeval/longmemeval_s_cleaned.json
+tests/eval/longmemeval/longmemeval_m_cleaned.json
+tests/eval/longmemeval/longmemeval_oracle.json
+tests/eval/longmemeval/longmemeval_s_subset.json
+
+
 # 日志
 *.log
 npm-debug.log*

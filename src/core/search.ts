@@ -9,7 +9,7 @@ import type { OmemIndex, EntryRow } from './index.js';
 import { readAsOf } from './history.js';
 import type { AsOfRow } from './history.js';
 import { evidenceUserText, readStoredSession } from '../collect/session-store.js';
-import { queryTokens } from './query-tokens.js';
+import { orFallbackTokens, queryTokens } from './query-tokens.js';
 
 export interface SearchQuery {
   /** 关键词。可省略——省略时必须给 topic，否则返回空。 */
@@ -214,12 +214,16 @@ export function searchEntriesPage(index: OmemIndex, q: SearchQuery): SearchPage 
 
   let ranked = rank(source, q, tokens, staleWeight);
   // 全词命中排他。一个都没有时，空格多词和停用词切开的整句一样按命中词数回退。
+  // OR 回退丢掉英文虚词（use/the/…）：否则「never use ORM」会因 use 误召回 unrelated 文档。
   let relaxed = false;
   if (ranked.length === 0 && tokens.length > 1) {
-    const any = rank(source, q, tokens, staleWeight, false);
-    if (any.length > 0) {
-      ranked = any;
-      relaxed = true;
+    const orTokens = orFallbackTokens(tokens);
+    if (orTokens.length > 0) {
+      const any = rank(source, q, orTokens, staleWeight, false);
+      if (any.length > 0) {
+        ranked = any;
+        relaxed = true;
+      }
     }
   }
   const rows = ranked.slice(0, limit).map((r) => ({ ...r.row, rank: -r.hits }));
@@ -295,14 +299,17 @@ export function searchSessionsPage(
   const q = query.trim();
   if (!q) return { hits: [] };
   const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const collect = (matchAll: boolean): { hit: SessionHit; tokenHits: number; occurrences: number }[] => {
+  const collect = (
+    matchTokens: string[],
+    matchAll: boolean,
+  ): { hit: SessionHit; tokenHits: number; occurrences: number }[] => {
     const scored: { hit: SessionHit; tokenHits: number; occurrences: number }[] = [];
     for (const { rec, lowerUserText } of index.sessionSlots()) {
       let tokenHits = 0;
       let occurrences = 0;
       let all = true;
       let needle = '';
-      for (const t of tokens) {
+      for (const t of matchTokens) {
         const n = countOccurrences(lowerUserText, t);
         if (n > 0) {
           tokenHits++;
@@ -332,13 +339,16 @@ export function searchSessionsPage(
     return scored;
   };
 
-  let scored = collect(true);
+  let scored = collect(tokens, true);
   let relaxed = false;
   if (scored.length === 0 && opts?.relax && tokens.length > 1) {
-    const any = collect(false);
-    if (any.length > 0) {
-      scored = any;
-      relaxed = true;
+    const orTokens = orFallbackTokens(tokens);
+    if (orTokens.length > 0) {
+      const any = collect(orTokens, false);
+      if (any.length > 0) {
+        scored = any;
+        relaxed = true;
+      }
     }
   }
   return {

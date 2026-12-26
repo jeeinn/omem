@@ -102,7 +102,12 @@ describe('collector: Doubao trajectory.jsonl', () => {
 
   it('defaultDoubaoRoot: env override wins; Windows default points at the real workspace .sessions', () => {
     expect(defaultDoubaoRoot({ OMEM_DOUBAO_PROJECTS: '/x/sessions' })).toBe('/x/sessions');
-    const win = defaultDoubaoRoot({ LOCALAPPDATA: 'C:/Users/tester/AppData/Local' });
-    expect(win).toContain(join('Doubao', 'User Data', 'Default', '.doubao', 'agent_mode', 'workspace', '.sessions'));
+    // LOCALAPPDATA 只在 win32 生效；其它平台走 ~/.doubao/sessions 占位，由环境变量覆盖。
+    const withLocal = defaultDoubaoRoot({ LOCALAPPDATA: 'C:/Users/tester/AppData/Local' });
+    if (process.platform === 'win32') {
+      expect(withLocal).toContain(join('Doubao', 'User Data', 'Default', '.doubao', 'agent_mode', 'workspace', '.sessions'));
+    } else {
+      expect(withLocal.replace(/\\/g, '/')).toMatch(/\.doubao\/sessions$/);
+    }
   });
 });

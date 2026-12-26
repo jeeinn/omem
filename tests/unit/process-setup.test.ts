@@ -72,8 +72,11 @@ describe('process --setup: zero-write wizard', () => {
 
 describe('process --setup: end-to-end zero-write', () => {
   const homes: string[] = [];
+  const prevHome = process.env.OMEM_HOME;
   afterEach(() => {
     while (homes.length) cleanupHome(homes.pop()!);
+    if (prevHome === undefined) delete process.env.OMEM_HOME;
+    else process.env.OMEM_HOME = prevHome;
     vi.restoreAllMocks();
   });
 
@@ -82,6 +85,8 @@ describe('process --setup: end-to-end zero-write', () => {
     homes.push(home);
     // 沙盒全部采集器根，避免扫到本机真实 ~/.claude 等。
     saveConfig(home, isolateAllCollectors(defaultConfig()));
+    // cmdProcess → openCtx 读 OMEM_HOME；只建目录不设环境变量会落到 ~/.omem。
+    process.env.OMEM_HOME = home;
     return home;
   }
 

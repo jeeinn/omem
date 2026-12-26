@@ -6,6 +6,7 @@
 //
 // 边界：这里只做减法。两个及以上 token、严格 AND 为 0 时的 OR 回退在 core/search.ts，
 // 空格分开的词和停用词切开的整句走同一条。autoSplit 仍表示「系统自己切开的」。
+// OR 回退另见 orFallbackTokens：英文虚词（use / the / …）不参与放宽，避免弱相关误召回。
 
 /** 多字停用词，按长度降序匹配，避免短词抢先截断长词。 */
 const ZH_STOPWORDS = [
@@ -132,4 +133,130 @@ export function queryTokens(raw: string): QueryTokens {
   }
 
   return { tokens, autoSplit, normalized: tokens.join(' ') };
+}
+
+/**
+ * 英文低信息虚词：只用于 OR 回退，不影响严格 AND 与中文分词。
+ * 「use」这类词单独命中会把偏好记忆误召回成弃权失败（never use ORM → always use VS Code）。
+ */
+const EN_FUNCTION_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'but',
+  'if',
+  'then',
+  'else',
+  'when',
+  'while',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'from',
+  'by',
+  'with',
+  'as',
+  'into',
+  'about',
+  'over',
+  'after',
+  'before',
+  'between',
+  'under',
+  'again',
+  'further',
+  'once',
+  'here',
+  'there',
+  'all',
+  'any',
+  'both',
+  'each',
+  'few',
+  'more',
+  'most',
+  'other',
+  'some',
+  'such',
+  'no',
+  'nor',
+  'not',
+  'only',
+  'own',
+  'same',
+  'so',
+  'than',
+  'too',
+  'very',
+  'can',
+  'will',
+  'just',
+  'should',
+  'now',
+  'use',
+  'used',
+  'using',
+  'uses',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'being',
+  'have',
+  'has',
+  'had',
+  'do',
+  'does',
+  'did',
+  'may',
+  'might',
+  'must',
+  'shall',
+  'could',
+  'would',
+  'i',
+  'me',
+  'my',
+  'we',
+  'our',
+  'you',
+  'your',
+  'he',
+  'she',
+  'it',
+  'its',
+  'they',
+  'them',
+  'their',
+  'this',
+  'that',
+  'these',
+  'those',
+  'what',
+  'which',
+  'who',
+  'whom',
+  'why',
+  'how',
+  'where',
+]);
+
+const EN_TOKEN = /^[a-z][a-z'-]*$/i;
+
+/**
+ * OR 回退用的 token 子集：丢掉纯英文虚词，保留 CJK / 标识符 / 内容词。
+ * 若筛完为空则调用方不得放宽——宁可零命中，也不要用虚词单独召回。
+ */
+export function orFallbackTokens(tokens: string[]): string[] {
+  return tokens.filter((t) => {
+    if (!EN_TOKEN.test(t)) return true;
+    return !EN_FUNCTION_WORDS.has(t.toLowerCase());
+  });
 }
