@@ -1,0 +1,280 @@
+{
+  "kind": "paper-memory-map",
+  "version": 1,
+  "verified_on": "2026-12-26",
+  "disclaimer": "This map grounds omem's offline substring+idf retrieval tests in published memory/IR evaluation ideas. It does NOT claim omem runs those benchmarks end-to-end, uses embeddings, or matches published model scores.",
+  "sources": [
+    {
+      "id": "longmemeval",
+      "title": "LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory",
+      "authors": ["Di Wu", "Hongwei Wang", "Wenhao Yu", "Yuwei Zhang", "Kai-Wei Chang", "Dong Yu"],
+      "year": 2024,
+      "venue": "arXiv preprint (arXiv comment lists ICLR 2025; venue not independently verified beyond the comment field)",
+      "arxiv": "2410.10813",
+      "url": "https://arxiv.org/abs/2410.10813",
+      "code_url": "https://github.com/xiaowu0162/LongMemEval",
+      "verification": "arXiv Atom export 2026-12-26: title/authors/published 2024-10-14; comment field 'ICLR 2025'; GitHub repo HTTP 200"
+    },
+    {
+      "id": "locomo",
+      "title": "Evaluating Very Long-Term Conversational Memory of LLM Agents",
+      "authors": ["Adyasha Maharana", "Dong-Ho Lee", "Sergey Tulyakov", "Mohit Bansal", "Francesco Barbieri", "Yuwei Fang"],
+      "year": 2024,
+      "venue": "arXiv preprint",
+      "arxiv": "2402.17753",
+      "url": "https://arxiv.org/abs/2402.17753",
+      "project_url": "https://snap-research.github.io/locomo/",
+      "verification": "arXiv Atom export 2026-12-26: title/authors/published 2024-02-27; project page HTTP 200. Do not confuse with unrelated ACL anthology IDs."
+    },
+    {
+      "id": "memorybank",
+      "title": "MemoryBank: Enhancing Large Language Models with Long-Term Memory",
+      "authors": ["Wanjun Zhong", "Lianghong Guo", "Qiqi Gao", "He Ye", "Yanlin Wang"],
+      "year": 2023,
+      "venue": "arXiv preprint",
+      "arxiv": "2305.10250",
+      "url": "https://arxiv.org/abs/2305.10250",
+      "verification": "arXiv Atom export 2026-12-26: title/authors/published 2023-05-17"
+    },
+    {
+      "id": "madial-bench",
+      "title": "MADial-Bench: Towards Real-world Evaluation of Memory-Augmented Dialogue Generation",
+      "authors": ["Junqing He", "Liang Zhu", "Rui Wang", "Xi Wang", "Reza Haffari", "Jiaxing Zhang"],
+      "year": 2024,
+      "venue": "arXiv preprint (arXiv comment: Submitted to NAACL 2025)",
+      "arxiv": "2409.15240",
+      "url": "https://arxiv.org/abs/2409.15240",
+      "verification": "arXiv Atom export 2026-12-26: title/authors/published 2024-09-23; comment 'Submitted to NAACL 2025'"
+    },
+    {
+      "id": "bm25-survey",
+      "title": "The Probabilistic Relevance Framework: BM25 and Beyond",
+      "authors": ["Stephen Robertson", "Hugo Zaragoza"],
+      "year": 2009,
+      "venue": "Foundations and Trends in Information Retrieval",
+      "doi": "10.1561/1500000019",
+      "url": "https://www.nowpublishers.com/article/Details/INR-019",
+      "verification": "Semantic Scholar graph API by DOI 10.1561/1500000019 on 2026-12-26: title/venue/year/authors match"
+    }
+  ],
+  "abilities": [
+    {
+      "id": "store-write",
+      "label": "Write / store living documents",
+      "inspired_by": ["longmemeval", "memorybank"],
+      "omem_support": "supported",
+      "omem_mechanism": "commitEntry / omem add / save_memory → knowledge/<domain>/<topic>.md",
+      "metric_note": "Deterministic write+readback on synthetic topics; not a published score."
+    },
+    {
+      "id": "ie-single-hop",
+      "label": "Information extraction / single-hop recall",
+      "inspired_by": ["longmemeval", "locomo"],
+      "omem_support": "supported",
+      "omem_mechanism": "Linear substring scan + idf-weighted ranking (BM25 b=0 form)",
+      "metric_note": "Synthetic Recall@k over labeled topic sets. Not LongMemEval/LoCoMo official QA F1."
+    },
+    {
+      "id": "multi-hop-retrieval",
+      "label": "Multi-session / multi-hop retrieval",
+      "inspired_by": ["longmemeval", "locomo"],
+      "omem_support": "partial",
+      "omem_mechanism": "Joined multi-token query falls back to OR with relaxed=true when no single doc has all tokens",
+      "metric_note": "Retrieval of separate documents only. No cross-document semantic synthesis (Agent's job)."
+    },
+    {
+      "id": "knowledge-update",
+      "label": "Knowledge updates / current value",
+      "inspired_by": ["longmemeval"],
+      "omem_support": "supported",
+      "omem_mechanism": "Same topic overwrite; git keeps history; default search returns latest body",
+      "metric_note": "Assert latest body; forbidden prior string absent from current hit."
+    },
+    {
+      "id": "temporal-recall",
+      "label": "Temporal / historical recall",
+      "inspired_by": ["longmemeval", "locomo"],
+      "omem_support": "partial",
+      "omem_mechanism": "search --as-of <ISO|HEAD~N|sha> reads git snapshot; not natural-language time QA",
+      "metric_note": "Product as_of returns prior body. No 'when did X happen' reasoning."
+    },
+    {
+      "id": "abstention",
+      "label": "Abstention / unanswerable queries",
+      "inspired_by": ["longmemeval", "locomo"],
+      "omem_support": "supported",
+      "omem_mechanism": "Zero hits + formatNoHits guidance; domain/status filters can force empty",
+      "metric_note": "Empty result set is success. No LLM abstention text."
+    },
+    {
+      "id": "forgetting-exclusion",
+      "label": "Forgetting / exclusion from retrieval",
+      "inspired_by": ["memorybank"],
+      "omem_support": "partial",
+      "omem_mechanism": "review --gc marks stale (× stale_weight, default 0.5); archive excluded unless --all; no Ebbinghaus curve",
+      "metric_note": "Stale down-weight and archive exclusion only. MemoryBank-style decay is out of scope."
+    },
+    {
+      "id": "ranking-ir",
+      "label": "Retrieval ranking (idf / confidence / stale)",
+      "inspired_by": ["bm25-survey", "madial-bench"],
+      "omem_support": "supported",
+      "omem_mechanism": "idf × tfWeight(k1=1.6,b=0) × (confFloor + confidence × staleWeight)",
+      "metric_note": "Deterministic order ablations on synthetic corpus. Not MADial-Bench MAP/MRR/nDCG on their data."
+    },
+    {
+      "id": "contradiction-merge",
+      "label": "Contradiction resolution / auto-merge",
+      "inspired_by": ["longmemeval"],
+      "omem_support": "out_of_scope",
+      "omem_mechanism": "Sync conflicts report-only (.conflict.md); topic overwrite replaces body; no semantic merge",
+      "metric_note": "Documented gap. Tests only assert overwrite semantics, not contradiction QA."
+    },
+    {
+      "id": "embedding-rag",
+      "label": "Dense / embedding RAG retrieval",
+      "inspired_by": ["locomo", "madial-bench", "memorybank"],
+      "omem_support": "out_of_scope",
+      "omem_mechanism": "No vectors, no embedding model, no ANN index",
+      "metric_note": "Hard product boundary (AGENTS.md / docs/README.md)."
+    },
+    {
+      "id": "event-summarization",
+      "label": "Event summarization / generative memory QA",
+      "inspired_by": ["locomo"],
+      "omem_support": "out_of_scope",
+      "omem_mechanism": "omem process may distill via optional local API; this eval suite never calls a model",
+      "metric_note": "Not measured here."
+    }
+  ],
+  "fixtures": {
+    "documents": [
+      { "topic": "pref-editor", "domain": "coding", "content": "Editor preference: always use VS Code for TypeScript review", "confidence": 0.9 },
+      { "topic": "pool-size", "domain": "ops", "content": "API connection pool size is 16 in staging", "confidence": 0.55 },
+      { "topic": "pool-size-stale", "domain": "ops", "content": "Legacy note: connection pool size was 8", "confidence": 0.9, "status": "stale" },
+      { "topic": "deploy-blue", "domain": "ops", "content": "Blue-green deploy keeps the idle color warm for 10 minutes", "confidence": 0.8 },
+      { "topic": "deploy-draft", "domain": "ops", "content": "Blue-green deploy draft notes only", "confidence": 0.35 },
+      { "topic": "coach-name", "domain": "health", "content": "Rehab coach Li Wei schedules Friday check-ins", "confidence": 0.55 },
+      { "topic": "knee-plan", "domain": "health", "content": "Knee plan: wall sits every other day", "confidence": 0.55 },
+      { "topic": "loan-apr", "domain": "finance", "content": "Car loan APR is 3.6 percent until 2026", "confidence": 0.55 },
+      { "topic": "archived-policy", "domain": "coding", "content": "Archived SQL policy: never use ORM", "confidence": 0.9, "status": "archived" }
+    ],
+    "overwrites": [
+      { "topic": "pool-size", "domain": "ops", "content": "API connection pool size is 32 in staging", "confidence": 0.8 },
+      { "topic": "loan-apr", "domain": "finance", "content": "Car loan APR is 3.9 percent after 2027 refinance", "confidence": 0.55 }
+    ]
+  },
+  "cases": [
+    {
+      "id": "pm-store-01",
+      "ability": "store-write",
+      "assert": "topic_roundtrip",
+      "topic": "pref-editor",
+      "body_contains": "VS Code"
+    },
+    {
+      "id": "pm-ie-01",
+      "ability": "ie-single-hop",
+      "query": "VS Code",
+      "expected_topics": ["pref-editor"],
+      "k": 3
+    },
+    {
+      "id": "pm-ie-02",
+      "ability": "ie-single-hop",
+      "query": "wall sits",
+      "expected_topics": ["knee-plan"],
+      "k": 3
+    },
+    {
+      "id": "pm-mh-01",
+      "ability": "multi-hop-retrieval",
+      "steps": [
+        { "query": "Rehab coach", "expected_topics": ["coach-name"] },
+        { "query": "wall sits", "expected_topics": ["knee-plan"] }
+      ],
+      "single_query": "Rehab coach wall sits",
+      "single_query_expected_topics": ["coach-name", "knee-plan"],
+      "single_query_relaxed": true
+    },
+    {
+      "id": "pm-ku-01",
+      "ability": "knowledge-update",
+      "query": "connection pool size",
+      "expected_first_topic": "pool-size",
+      "expected_body_contains": "pool size is 32",
+      "forbidden_body_contains": "pool size is 16",
+      "note": "stale sibling may still match the query; ranking must put the updated active doc first"
+    },
+    {
+      "id": "pm-ku-02",
+      "ability": "knowledge-update",
+      "query": "Car loan APR",
+      "expected_first_topic": "loan-apr",
+      "expected_body_contains": "3.9 percent",
+      "forbidden_body_contains": "3.6 percent"
+    },
+    {
+      "id": "pm-tr-01",
+      "ability": "temporal-recall",
+      "query": "connection pool size",
+      "topic": "pool-size",
+      "prior_body_contains": "pool size is 16",
+      "current_body_contains": "pool size is 32",
+      "product_as_of_supported": true
+    },
+    {
+      "id": "pm-abs-01",
+      "ability": "abstention",
+      "query": "zzzz-absent-memory-xyz",
+      "expected_topics": []
+    },
+    {
+      "id": "pm-abs-02",
+      "ability": "abstention",
+      "query": "connection pool",
+      "domain": "finance",
+      "expected_topics": []
+    },
+    {
+      "id": "pm-abs-03",
+      "ability": "abstention",
+      "query": "Archived SQL policy",
+      "status": ["active"],
+      "expected_topics": [],
+      "note": "Unique archived phrase; avoid shared English tokens like 'use' that OR-fallback can leak from other docs"
+    },
+    {
+      "id": "pm-forget-01",
+      "ability": "forgetting-exclusion",
+      "query": "connection pool",
+      "staleWeight": 0.5,
+      "expected_first_topic": "pool-size"
+    },
+    {
+      "id": "pm-forget-02",
+      "ability": "forgetting-exclusion",
+      "query": "connection pool",
+      "staleWeight": 1,
+      "expected_first_topic": "pool-size-stale"
+    },
+    {
+      "id": "pm-rank-01",
+      "ability": "ranking-ir",
+      "query": "Blue-green deploy",
+      "expected_first_topic": "deploy-blue"
+    }
+  ],
+  "recall_at_k": {
+    "k": 3,
+    "queries": [
+      { "query": "VS Code", "relevant": ["pref-editor"] },
+      { "query": "wall sits", "relevant": ["knee-plan"] },
+      { "query": "Car loan APR", "relevant": ["loan-apr"] },
+      { "query": "Blue-green deploy", "relevant": ["deploy-blue"] },
+      { "query": "Rehab coach", "relevant": ["coach-name"] }
+    ],
+    "pass_threshold": 1.0,
+    "note": "Local synthetic Recall@3 only. Not comparable to published LongMemEval/LoCoMo/MADial numbers."
+  }
+}
