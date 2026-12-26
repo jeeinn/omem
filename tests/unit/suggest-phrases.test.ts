@@ -165,4 +165,16 @@ describe('suggestSearchPhrases', () => {
     expect(all).not.toContain('1护栏');
     expect(out).toContain('镜像拉取失败改用国内源后恢复');
   });
+
+  // 脱敏后的 sk-ant-***REDACTED*** 被 `*` 切开会得到 sk-ant- / REDACTED——绝不能进 Next。
+  it('never suggests redaction residue from redactSecrets placeholders', () => {
+    const bodies = [
+      '## user\n注意我的 API key 是 sk-ant-***REDACTED*** 别提交到 git\n踩坑记录：部署时 docker 镜像构建失败，改用国内镜像源解决',
+    ];
+    const out = suggestSearchPhrases(bodies);
+    const all = out.join(' ');
+    expect(all).not.toMatch(/REDACTED/i);
+    expect(all).not.toContain('sk-ant-');
+    expect(out.join(' ')).toMatch(/docker|镜像|国内/);
+  });
 });

@@ -3,7 +3,7 @@
 // 为什么值得单独钉住：命令表、README、AGENTS.md、`docs-consistency` 四处各写一遍，
 // 删命令时最容易漏掉其中一处，而「文档里还写着已删命令」正是上一版产品的问题。
 // 这里以**运行时 help 输出**为准绳，把三条断言写死：
-//   1. 14 条命令一条不少（含独立的 process）；
+//   1. 15 条命令一条不少（含独立的 process 与只读 doctor）；
 //   2. 已删的命令（eval / api / audit / snapshot / gc / context / rebuild）一条不许出现
 //      ——help、README，以及 src 里运行期会打出来的文案；
 //   3. 指向命令的提示必须落在现行命令上（诊断入口是 `omem process --dry-run`）。
@@ -15,10 +15,10 @@ import { endpointUnavailableError } from '../../src/process/api.js';
 import { processSummaryLines } from '../../src/commands/process.js';
 import type { RunReport } from '../../src/process/pipeline.js';
 
-/** 现行 14 条（process 从 sync --tier api 拆出）。 */
+/** 现行 15 条（process 从 sync --tier api 拆出；doctor 为只读体检）。 */
 const KEPT = [
   'init', 'install', 'sync', 'process', 'skip', 'add', 'search', 'review',
-  'topics', 'verify', 'backup', 'profile', 'redact', 'serve',
+  'topics', 'verify', 'doctor', 'backup', 'profile', 'redact', 'serve',
 ];
 
 /** 已删除的顶层命令：文档与帮助里都不许再出现。 */
@@ -38,11 +38,17 @@ async function helpText(): Promise<string> {
 }
 
 describe('cli surface', () => {
-  it('帮助里恰好是这 14 条命令', async () => {
+  it('帮助里恰好是这 15 条命令', async () => {
     const text = await helpText();
     for (const name of KEPT) {
       expect(text, `missing command in help: ${name}`).toMatch(new RegExp(`^\\s*${name}\\b`, 'm'));
     }
+  });
+
+  it('Quick start 与 README 五分钟路径一致（含 add）', async () => {
+    const text = await helpText();
+    expect(text).toContain('omem init → omem install → omem sync → omem add');
+    expect(text).toContain('omem search');
   });
 
   it('已删命令不再出现在帮助里', async () => {

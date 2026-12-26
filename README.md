@@ -29,7 +29,7 @@ omem 是本地的个人 AI 记忆层：一条记忆一个 Markdown 文件，没�
 - **topic 就是身份**：路径是 `knowledge/<domain>/<topic>.md`，frontmatter 不再写 topic，也不再有 id、年份分桶、`superseded` 状态机
 - **没有索引数据库**：SQLite 删掉了，索引是每次启动从 Markdown 重建的内存视图；会话只索引 `## user` 证据域，检索是线性扫描 + 确定性排序
 - **信任只有一个数字**：`confidence`。`verified` 字段删了——原地更新下它会退化成「这个主题曾被人看过」；MCP 侧也没有盖章通道，过目只由人自己在 `omem review` 里做
-- **命令面 14 条**：`gc` 并入 `review --gc`，`rebuild` 改名 `verify`，`snapshot` 并入 `backup`，删掉 `eval` / `api` / `audit` / `context` / 主题级审阅策略。`0.3.1` 把 API 加工拆成 `omem process`，`sync` 不再调模型
+- **命令面 15 条**：在 v0.2/v0.3 收敛基础上保留 `process`，并加上只读体检 `doctor`。历史上 `gc` 并入 `review --gc`，`rebuild` 改名 `verify`，`snapshot` 并入 `backup`，删掉 `eval` / `api` / `audit` / `context` / 主题级审阅策略。`0.3.1` 把 API 加工拆成 `omem process`，`sync` 不再调模型
 - **印证按独立来源算**：同一段用户输入被同步两次、或两个采集器收了同一次对话，只算一份——复制粘贴刷不了分
 - **写前快照**：覆盖一份已有活文档之前先打快照（`snapshots/`，滚动保留 7 份），git 历史是最终退路
 
@@ -144,6 +144,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 | `omem profile [home\|work]` | work 档默认禁止备份和导出 |
 | `omem redact --topic <name>` | 唯一硬删。`--source` 默认只预览，`--yes` 才删 |
 | `omem verify` | 从 Markdown 重建内存视图、重渲染 `MEMORY-INDEX.md`，并用账本重算每条自动分的条目与落盘值比对（只报告差异，不改写）。`--quotes` 加做引文逐字审计：命中率不足时退出码 2，零引文条目单列不判失败 |
+| `omem doctor` | 只读体检：Node / 版本 / 数据仓 / config.toml / 文档与会话计数 / 视图一致性 / backup / zstd / 各采集器根 |
 | `omem serve` | MCP server，由 install 写好的配置拉起 |
 
 退出码：`0` 成功（冲突已处理也算成功），`1` 用法错误，`2` 后端不可用或策略拒绝。

@@ -56,7 +56,10 @@ function rootFrom(configured: string, envKey: string, env: NodeJS.ProcessEnv = p
 const PATH_CASE_INSENSITIVE = process.platform === 'win32';
 
 function normalizedPath(p: string): string {
-  const expanded = p.startsWith('~') ? expandHome(p) : p;
+  // 先统一分隔符再 resolve：Linux 上 `resolve('a\\b')` 不会把 `\` 当分隔符，
+  // 后置 replace 救不回来，exclude_paths 配 Windows 风格路径就会漏拦。
+  const slash = p.replace(/\\/g, '/');
+  const expanded = slash.startsWith('~') ? expandHome(slash) : slash;
   const out = resolve(expanded).replace(/\\/g, '/').replace(/\/+$/, '');
   return PATH_CASE_INSENSITIVE ? out.toLowerCase() : out;
 }
