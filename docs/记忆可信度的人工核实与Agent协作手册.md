@@ -13,19 +13,18 @@
 
 ## 0. 结论摘要
 
-标记可信度有**三条路径**，能力不同，别混用：
+写入即生效：未过目条目也可检索，**没有默认审核待办，也没有 `review --ui`**。可信度纠正有**两条路径**，别混用：
 
 | 路径 | 载体 | 能做什么 | 留痕 | 推荐度 |
 | --- | --- | --- | --- | --- |
-| **A. 让 Agent 跑 CLI** | Cursor / CodeBuddy 的终端或对话 | 全能力：`review` / `review --confirm` / `--dismiss` / `--stale` / 直接改 md | 有（`confirmations+1`、`last_confirmed` 刷新） | **★ 推荐** |
-| **A2. 浏览器勾选**（A 的图形入口） | `omem review --ui` | 勾选确认 / 归档 / 冷却；右栏并排正文、evidence 与来源会话 | 有（同 A） | 条目多时首选 |
+| **A. 让 Agent 跑 CLI** | Cursor / CodeBuddy 的终端或对话 | `review <topic>` / `--confirm` / `--dismiss` / `--stale` / 直接改 md | 有（`confirmations+1`、`last_confirmed` 刷新） | **★ 推荐**（主动纠正） |
 | **B. MCP 工具** | `memory_feedback`（默认关闭） | 只能「+1 确认」，不能否认（见 §4.4） | 有（等同 `review --confirm`） | 有条件使用 |
 
 三条铁律：
 
-1. **`review --confirm` 会把 `confidence` 提到 0.9**，同时 `confirmations+1`、刷新 `last_confirmed`（`reconfirm()` 的实现）。没有 `verified` 位了——过目的证据是那三个字段，不是布尔标记。
+1. **`review --confirm` 会把 `confidence` 提到 0.9**，同时 `confirmations+1`、刷新 `last_confirmed`（`reconfirm()` 的实现）。没有 `verified` 位了——过目的证据是那三个字段，不是布尔标记。**不要**为了「清空队列」批量伪造 0.9；写入即生效不等于全部标成人工确认。
 2. **只有人才是高可信度的来源。** 让 Agent 自己给它自己刚写入的条目盖章（路径 B），等于取消整套防投毒设计。
-3. **`save_memory` 写出来的最高 0.8。** `confidence` 由证据锚定深度决定（单会话锚定 0.55，多来源印证到 0.80；同一段用户输入的副本只算一个来源）。v0.2 起 MCP 侧**没有盖章通道**（`confirm_ids` 已删）：过目只由人自己在 `omem review` 里做，才能升到 0.9。
+3. **自动产出最高 0.8。** `confidence` 由证据锚定深度决定（单会话锚定 0.55，多来源印证到 0.80；同一段用户输入的副本只算一个来源）。MCP 侧**没有盖章通道**（`confirm_ids` 已删）：0.9 只来自人显式 `--confirm`（或开启后的 `memory_feedback`）。
 
 ---
 
@@ -142,30 +141,30 @@ omem verify
 
 ### 3.1 为什么推荐
 
-`omem review` 的默认输出只有 topic + 50 字标题 + confidence，**没有正文**。条目一多，人肉逐条判断不可行，但把它整段喂给 Agent 恰好合适：它能读 md 全文、能判断、还能替你敲命令。
+没有审核待办了：检索直接用证据分数；人只在发现错误或真要盖章时介入。Agent 适合按 `omem search` / 读 `knowledge/<domain>/<topic>.md` 帮忙判断，再替你敲 `--dismiss` / `--stale` / 可选 `--confirm`。
 
 ### 3.2 接线
 
 只需让 Agent 能执行 `omem`。两条路：
 
-- **有 MCP**（推荐）：按 §1.1 修好配置并重启。此时 Agent 除了跑命令，还能用 `search_memory` 直接拿到 `topic` 格式的结果，方便接着确认。
+- **有 MCP**（推荐）：按 §1.1 修好配置并重启。此时 Agent 除了跑命令，还能用 `search_memory` 直接拿到 `topic` 格式的结果。
 - **无 MCP**：Agent 只要在 shell 里能调到 `omem`（`npm link` 或绝对路径）即可。`omem install` 选中 claude-code 时会往 `~/.claude/CLAUDE.md` 幂等写入 marker-fenced 指令段（让非 MCP harness 也知道有这个 CLI）；未选 claude-code 则不动该文件。
 
 ### 3.3 可直接粘贴的 prompt 模板
 
-**模板 1：初筛一轮（保守版，推荐首跑）**
+**模板 1：按检索结果纠正（推荐）**
 
 ```text
 我的记忆库在 C:/Users/wei/.omem（如需请用 OMEM_HOME 指定，命令用 omem 或 node X:/omem/bin/omem.js）。
 
-请帮我核实未过目的记忆条目，规则如下：
-1. 先执行 omem review，只看前 30 条。
-2. 对每一条，读取 knowledge/<domain>/<topic>.md 全文（文件名就是 topic）。omem review 只给标题，必须读全文才能判断。
-3. 判定为「真」的条件：这是一条可跨会话复用的稳定偏好 / 事实 / 决策 / 经验，且不是某次任务的一次性上下文、不是临时报错日志、不是纯代码片段。
-4. 判定为真：执行 omem review --confirm <topic>
-5. 判定为假：执行 omem review --dismiss <topic>（归档，可逆，不要删）
-6. 拿不准：跳过，不要确认。
-完成后汇报：确认 X 条 / 归档 Y 条 / 跳过 Z 条，每条给一句理由。不要修改 memory 的正文本身。
+请帮我纠正记忆，规则如下：
+1. 用 omem search "<关键词>" 找相关条目；低 confidence / ungrounded 也可以命中，只是排序靠后。
+2. 对可疑条目读取 knowledge/<domain>/<topic>.md 全文。
+3. 明显错误或一次性噪声：omem review --dismiss <topic>（归档，可逆）。
+4. 过时但仍可搜：omem review --stale <topic>。
+5. 只有我明确要求盖章时才 omem review --confirm <topic>（提到 0.9）；不要为了「清队列」批量确认——已经没有审核队列。
+6. 拿不准：跳过。异常用 omem doctor / omem verify 报告，不要假装成审核待办。
+完成后汇报：归档 / 冷却 / 确认 / 跳过各多少，每条一句理由。不要改正文。
 ```
 
 **模板 2：确认指定条目**
@@ -180,13 +179,11 @@ omem verify
 omem review --confirm postgres-db,deploy-compose
 ```
 
-> `--confirm` 支持逗号列表，一条命令写一批。
->
-> 条目多到记不住 topic 时，用 `omem review --ui`：浏览器里勾选、右栏看正文与来源会话，一次提交。
+> `--confirm` 支持逗号列表，一条命令写一批。`review --ui` 已删除。
 
 ### 3.4 红线
 
-- **不要让 Agent 确认它自己在本次会话里写入的条目。** 这类条目必须经过你本人过目。
+- **不要让 Agent 确认它自己在本次会话里写入的条目。** 这类条目若要 0.9，必须经过你本人显式过目。
 - 大批 `--dismiss` 前先 `omem backup`（归档虽可逆——文件还在 `archive/`——但混在一起不好捞回来）。
 - 涉及公司项目的条目，先确认当前 profile：`omem profile`（`work` 档默认禁同步与导出，退出码 2 是设计不是 bug）。
 

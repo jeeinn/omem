@@ -35,7 +35,7 @@ export function processSummaryLines(report: RunReport, dryRun: boolean): string[
     lines.push('  omem process --dry-run        see the endpoint, the queue and the rough size (no requests)');
   } else lines.push('  omem search "<query>"');
   if ((report.duplicateTopics ?? 0) > 0) {
-    lines.push('  Possible duplicate topics were logged. Review them with omem review before they fragment.');
+    lines.push('  Possible duplicate topics were logged. Inspect with omem search / omem topics before they fragment.');
   }
   if ((report.skippedForeignTopic ?? 0) > 0) {
     // 这类结论没有落盘，指向 review 是错的：review 看置信度与待办，看不到被丢掉的正文。

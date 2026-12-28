@@ -825,8 +825,8 @@ function idList(v: unknown): string[] {
 
 function toolSave(args: Record<string, any>, ctx: ToolCtx): { text: string; structured: Record<string, unknown> } {
   const content = String(args.content ?? '').trim();
-  // D5 / A-5：不再有 confirm_ids。MCP 侧没有「盖章」通道——过目只在 `omem review` 里发生，
-  // 由人自己做。Agent 代传「用户同意了」在防投毒上站不住：模型自己声称用户同意，等于没有门槛。
+  // D5 / A-5：不再有 confirm_ids。MCP 侧没有「盖章」通道——可选过目是人自己跑
+  // `omem review --confirm`。写入即生效，不靠审核队列。Agent 代传「用户同意了」在防投毒上站不住。
   if (!content) throw new Error('content must not be empty');
   const dryRun = Boolean(args.dry_run);
   const parts: string[] = [];

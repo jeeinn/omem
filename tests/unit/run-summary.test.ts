@@ -86,7 +86,9 @@ describe('omem process summary', () => {
       false,
     ).join('\n');
     expect(text).toContain('Possible duplicate topics were logged');
-    expect(text).toContain('omem review');
+    expect(text).toContain('omem search');
+    expect(text).toContain('omem topics');
+    expect(text).not.toContain('Review them with omem review');
   });
 
   it('foreign-topic skips are counted and explained, not pointed at review', () => {
@@ -103,10 +105,13 @@ describe('omem process summary', () => {
 });
 
 describe('omem sync summary: actionable next step and verbose detail', () => {
-  it('Next gives a concrete batch size and the pending-review entry point', () => {
+  it('Next gives a concrete batch size and search/doctor follow-ups (no review inbox)', () => {
     const text = runSummaryLines(report(), false).join('\n');
     expect(text).toContain('omem process --limit 5');
-    expect(text).toContain('omem review --pending');
+    expect(text).toContain('omem search');
+    expect(text).toContain('omem doctor');
+    expect(text).not.toContain('omem review --pending');
+    expect(text).not.toContain('review --ui');
   });
 
   it('a large backlog caps the suggested batch at 10', () => {

@@ -65,8 +65,8 @@ const COMMANDS: Record<string, Command> = {
     run: cmdSearch,
   },
   review: {
-    desc: 'Review a short queue; open one entry by topic, or review in the browser',
-    usage: 'omem review [<topic>] [--all] [--pending] [--source X] [--topic X] [--confirm <topic[,topic]>] [--dismiss <topic>] [--stale <topic>] [--gc [--days N]] | omem review --ui [--no-open] [--port N] [--timeout SEC]',
+    desc: 'Correct a memory (confirm / archive / cool) or open one by topic; no review inbox',
+    usage: 'omem review [<topic>] | omem review --confirm <topic[,topic]> | omem review --dismiss <topic> | omem review --stale <topic> | omem review --gc [--days N]',
     run: cmdReview,
   },
   topics: {

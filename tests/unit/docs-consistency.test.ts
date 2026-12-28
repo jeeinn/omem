@@ -114,9 +114,11 @@ describe('docs: the quick start is a zero-model five-minute hit path', () => {
     expect(commands).toEqual(['init', 'install', 'sync', 'add', 'search']);
   });
 
-  it('keeps review --ui out of the first-hit path', () => {
+  it('does not advertise review --ui as a live entry point', () => {
     expect(firstBlock).not.toContain('review --ui');
-    expect(quickStart).toContain('review --ui');
+    expect(quickStart).not.toMatch(/omem review --ui/);
+    expect(README).not.toMatch(/^\| `omem review --ui`/m);
+    expect(README).not.toContain('## 图形化审阅');
   });
 
   it('states that sync alone does not produce living documents', () => {

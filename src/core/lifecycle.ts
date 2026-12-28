@@ -80,16 +80,17 @@ export const ASSENT_CAP = 0.8;
 
 /**
  * 对话里的一次「同意」（assent）：分数提底到自动上限（0.8）。
- * omem 看不到聊天记录，不能据此把条目算作人工过目——过目只发生在 `omem review`。
+ * omem 看不到聊天记录，不能据此把条目算作人工过目——过目只发生在显式 `omem review --confirm`。
  *
  * confidence 是 max 语义（只升不降）：一条已经是 0.9 的条目，assent 之后仍是 0.9。
  * 被限制的是「自动产出的上限」，不是分数。
  *
- * A-5 之后唯一的调用方是 `review --ui` 的分级落章：没展开正文就点「确认」的，
- * 降级成 assent（0.8），不算过目。MCP 侧已无盖章通道。
+ * 曾服务于已删除的 `review --ui` 分级落章（未展开正文 → assent 0.8）。
+ * CLI `--confirm` 走 `requireReadForReview: false`，不经过本函数抬到 0.8。
+ * 保留供批量决议与既有测试钉住；不得改成静默「自动通过 = 0.8」的新入口。
  *
  * opts.refreshIndex 默认 true；批量调用方传 false，由调用方在整批结束后统一重建一次热层。
- * opts.touchLastConfirmed 默认 false：只有用户在 --ui 页面亲手点击才算人工介入，才刷新 last_confirmed。
+ * opts.touchLastConfirmed 默认 false：只有显式人工介入才刷新 last_confirmed。
  */
 export function applyAssent(
   home: string,
@@ -143,7 +144,7 @@ export interface ReviewOutcome {
 }
 
 export interface ApplyReviewOpts {
-  /** 未读的 confirm 是否降级为 assent。默认 true（--ui 用）；CLI 显式确认传 false。 */
+  /** 未读的 confirm 是否降级为 assent。默认 true（历史 UI 语义）；CLI 显式确认传 false。 */
   requireReadForReview?: boolean;
   /** 末尾是否重建 MEMORY-INDEX。默认 true。 */
   refreshIndex?: boolean;

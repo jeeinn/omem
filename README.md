@@ -9,7 +9,8 @@ omem 是本地的个人 AI 记忆层：一条记忆一个 Markdown 文件，没�
 - Markdown 是事实源，Obsidian 里改完，下次访问会吸回索引
 - `omem backup` 用 git 做备份和跨机器同步；冲突只报告，不自动合并
 - 不自动删除。硬删只有 `omem redact`
-- **可逆遗忘**：`omem review --gc` 只把长期未过目的条目标 `stale`，检索时按 `×0.5` 降权（`src/core/search.ts` 的 `rank()`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或人工过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。默认检索**仍会返回**冷却条目（例如知识更新后共享词的 stale 兄弟），但 MCP 命中行、CLI 检索与 `review` 会标注 `cooled (older note, lower search weight)`（`formatStaleness`），与未过目的 active 区分；完整历史仍可通过 `--all`、`--as-of` 与 `review` 查看。`MEMORY-INDEX.md` 只列 active 条目，时效列用绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），内容没变就不重写，避免每次重建把整篇 diff 带进 git 历史。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
+- **可逆遗忘**：`omem review --gc` 只把长期未确认的条目标 `stale`，检索时按 `×0.5` 降权（`src/core/search.ts` 的 `rank()`）；痕迹、git 历史与证据链都保留，`stale` 可被再次写入或显式过目复活。这是「可检索性衰减」而非删除，所以 omem 不引入时间衰减或遗忘算法。默认检索**仍会返回**冷却条目（例如知识更新后共享词的 stale 兄弟），但 MCP 命中行与 CLI 检索会标注 `cooled (older note, lower search weight)`（`formatStaleness`），与未过目的 active 区分；完整历史仍可通过 `--all`、`--as-of` 与 `omem review <topic>` 查看。`MEMORY-INDEX.md` 只列 active 条目，时效列用绝对日期（`— reviewed 2026-11-06` / `— not reviewed`），内容没变就不重写，避免每次重建把整篇 diff 带进 git 历史。证据历史链由 `mergeEvidence` 限 8 条 / 2000 字符，并按 `evidence_current` 分层，不会随时间无限膨胀
+- **写入即生效**：新记忆与未过目记忆都可检索，没有默认审核待办，也没有 `review --ui`。信任继续用证据分数（约 0.35 / 0.55 起 / 自动上限 0.80）；0.9 只表示人显式看过正文，不会被自动伪造。错了再用 `omem review --dismiss` / `--stale` 纠正；异常仍由 `omem doctor` / `omem verify` 报告
 - MCP 默认暴露 `search_memory` / `save_memory` / `omem_status`（只读诊断：版本、存储路径、计数、采集器健康）
 
 分层、数据流和目录见 [技术架构](./ARCHITECTURE.md)。文档索引（Current vs Archive）见 [`docs/README.md`](./docs/README.md)；版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
@@ -28,8 +29,8 @@ omem 是本地的个人 AI 记忆层：一条记忆一个 Markdown 文件，没�
 
 - **topic 就是身份**：路径是 `knowledge/<domain>/<topic>.md`，frontmatter 不再写 topic，也不再有 id、年份分桶、`superseded` 状态机
 - **没有索引数据库**：SQLite 删掉了，索引是每次启动从 Markdown 重建的内存视图；会话只索引 `## user` 证据域，检索是线性扫描 + 确定性排序
-- **信任只有一个数字**：`confidence`。`verified` 字段删了——原地更新下它会退化成「这个主题曾被人看过」；MCP 侧也没有盖章通道，过目只由人自己在 `omem review` 里做
-- **命令面 15 条**：在 v0.2/v0.3 收敛基础上保留 `process`，并加上只读体检 `doctor`。历史上 `gc` 并入 `review --gc`，`rebuild` 改名 `verify`，`snapshot` 并入 `backup`，删掉 `eval` / `api` / `audit` / `context` / 主题级审阅策略。`0.3.1` 把 API 加工拆成 `omem process`，`sync` 不再调模型
+- **信任只有一个数字**：`confidence`。`verified` 字段删了——原地更新下它会退化成「这个主题曾被人看过」；MCP 侧也没有盖章通道。写入即生效，不靠审核队列；可选的显式过目仍是 `omem review --confirm`（提到 0.9）
+- **命令面 15 条**：在 v0.2/v0.3 收敛基础上保留 `process`，并加上只读体检 `doctor`。历史上 `gc` 并入 `review --gc`，`rebuild` 改名 `verify`，`snapshot` 并入 `backup`，删掉 `eval` / `api` / `audit` / `context` / 主题级审阅策略 / 默认审核队列与 `review --ui`。`0.3.1` 把 API 加工拆成 `omem process`，`sync` 不再调模型
 - **印证按独立来源算**：同一段用户输入被同步两次、或两个采集器收了同一次对话，只算一份——复制粘贴刷不了分
 - **写前快照**：覆盖一份已有活文档之前先打快照（`snapshots/`，滚动保留 7 份），git 历史是最终退路
 
@@ -90,7 +91,7 @@ omem search "镜像拉取"   # 搜结论；搜原文加 --sessions
 
 注意 `sync` 只把原文放进 `sessions/`，**不会自动产出结论**。所以第 4 步的 `omem add` 是这条路径的关键：它当场写下一份活文档（等价于会话里说「记住」时 Agent 调 `save_memory`）。跳过它直接 `search`，大概率零命中——这时零结果提示会给出三个出口（搜原文 / 当场记 / 蒸馏会话）。
 
-过了五分钟再按需做：批量过目（`omem review --ui`）、用模型把历史会话蒸馏成结论（`omem process`，见下方 API 配置）、备份（`omem backup remote …` 后 `omem backup`）。冷启动时队列为空，`review --ui` 无处可审，不必放在第一段。
+过了五分钟再按需做：用模型把历史会话蒸馏成结论（`omem process`，见下方 API 配置）、备份（`omem backup remote …` 后 `omem backup`）。写入后即可检索，不必先过目；发现错了再用 `omem review --dismiss` / `--stale` 纠正。
 
 `omem install` 默认只预选路径已核实的客户端。非交互环境要写 `omem install --target claude-code,cursor`。不在列表里的客户端用 `omem install --print-config generic`。千问办公（QwenWork）、豆包办公（Doubao）、DeepSeek Harness 与 Qoder IDE 的 MCP 配置在应用内部管理，没有可写文件：`omem install --target qwenwork,doubao,deepseek,qoder` 会打印应用内添加指引（设置 → 连接器 / MCP，或在会话里让 agent 添加 `omem serve`）。
 
@@ -136,8 +137,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 | `omem skip <session-id>` | 把会话标记为「不必沉淀」，从 `PROCESS.md` 的待办里移出（`list` / `remove` 可回看） |
 | `omem add <content> --topic <name>` | 手工写入一份活文档，自动脱敏。同 topic 再写一次就是覆盖（git 保留历史） |
 | `omem search <query>` | 查结论。`--sessions` 查原文，`--detail` 打出正文，`--as-of <ISO\|HEAD~N\|sha>` 查只读历史快照 |
-| `omem review [<topic>]` | 待审默认最近 10 条。带 topic 打开正文；`--confirm <topic[,topic]>` / `--dismiss` / `--stale` 过目、归档或冷却；`--gc [--days N]` 扫描长期未过目的文档 |
-| `omem review --ui` | 起一个本地页面，勾选后一次提交。`--no-open` 只打印链接，`--port N` 指定端口，`--timeout SEC` 改超时（默认 600） |
+| `omem review [<topic>]` | 纠正入口（无默认待办队列）。带 topic 打开正文；`--confirm <topic[,topic]>` 显式过目到 0.9；`--dismiss` 归档；`--stale` 冷却；`--gc [--days N]` 扫描长期未确认的文档 |
 | `omem topics [list]` | 列活文档主题（主题名 / 项目 / 最近更新 / 置信度 / 标题） |
 | `omem topics rename <old> <new>` | 给主题改名（= 移动文件，历史由 git 保留） |
 | `omem backup` | git pull 然后 push。子命令：`status` / `pull` / `push` / `remote` / `use` |
@@ -155,7 +155,7 @@ MCP 侧三个容易踩空的点，现在都在协议里给出了：
 
 **覆盖可用版本基线做 best-effort 保护**：`search_memory` 的命中带 `revision`（整份 Markdown 全文 sha256 前 32 位，与 `index.hash` 同口径），把它作为 `save_memory(expected_revision=...)` 传回，写入前会重新读盘比对；不一致返回 `stale-revision`，不写盘、不提交、不进 warnings。CLI 侧用 `omem search --detail` 读 revision、`omem add --expected-revision` 传回。校验发生在内容去重与补分**之前**：正文完全相同的重发、以及写入归档/冷却主题，都先过版本与状态校验，不会被「内容已存在」的回执盖过去。**读-比-写之间仍有 TOCTOU 窗口**：这不是跨进程锁，不保证并发写入绝不丢失更新；v0.3 不做文件锁（决策 D3）。
 
-置信度按证据打：对得上 user 原文从 0.55 起，独立来源印证到 0.8，对不上封顶 0.35。`omem review --confirm` 把人工过目的文档提到 0.9——这套分数不写 `verified` 字段（v0.2.0 起取消），MCP 侧也没有盖章通道：过目只由人自己在 `omem review` 里做。
+置信度按证据打：对得上 user 原文从 0.55 起，独立来源印证到 0.8，对不上约 0.35。分数影响排序，不决定记忆能不能留下——写入即生效，低分条目照样可搜，只是靠后。`omem review --confirm` 仍可把人显式看过的文档提到 0.9，但不会自动批量盖章；这套分数不写 `verified` 字段（v0.2.0 起取消），MCP 侧也没有盖章通道。
 
 这五档是**证据支持程度与排序分数**，不是事实正确的概率。人工确认表示「这个主题曾获得过人工关注」，**不表示当前正文已被逐项验证**：`confirmations` / `last_confirmed` 是主题级记录，正文被后续写入覆盖时仍会继承，不会自动失效（v0.3 决策 D2）。
 
@@ -227,15 +227,17 @@ omem add "连接池上限 20，超过排队（补充：不要盲调大）" --top
 
 ### 人工过目、归档与冷却
 
-队列里的条目只有三个动作：
+写入即可检索，没有默认待办队列，也没有 `review --ui`。`omem review` 只做主动纠正与可选过目：
 
 ```bash
-omem review --confirm pool-tuning      # 人工过目：置信度提到 0.9
-omem review --dismiss noisy-topic      # 归档：移出队列，可逆
-omem review --stale pool-tuning        # 冷却：排在 active 之后
+omem review                        # 打印纠正入口说明（不列待办）
+omem review pool-tuning            # 打开一条正文
+omem review --confirm pool-tuning  # 显式过目：置信度提到 0.9
+omem review --dismiss noisy-topic  # 归档：默认检索不可见，可逆
+omem review --stale pool-tuning    # 冷却：检索降权 ×0.5
 ```
 
-过目的产出物只有两个数字：`confidence = 0.9` 与 `confirmations` 递增。没有 `verified` 布尔位——它会随原地更新退化成「这个主题曾被人看过」，而信任只该描述当前这份正文。
+过目的产出物只有两个数字：`confidence = 0.9` 与 `confirmations` 递增。没有 `verified` 布尔位——它会随原地更新退化成「这个主题曾被人看过」，而信任只该描述当前这份正文。不要为了「清空队列」去批量伪造 0.9。
 
 **归档不会被静默撤销**：向 `archived` / `stale` 的 topic 写入时，omem 返回 `needs-reactivation`，说明这次写入会把文档恢复为 `active`（归档文件还会从 `archive/` 移回 `knowledge/`），并且不落盘、不提交。只有显式意图才能恢复——CLI 用 `omem add --reactivate`，MCP 用 `save_memory(reactivate: true)`。`omem review --confirm` 只提置信度，**不改变 status**，过目不能把冷却的文档变回 active（v0.3 决策 D4）。
 
@@ -246,32 +248,6 @@ omem review --stale pool-tuning        # 冷却：排在 active 之后
 | 不知道库里有哪些主题 | `omem search` 的命中行带 `topic:xxx`；`PROCESS.md` 的 `## Topics` 段每行给出主题名 **+ 所属项目**；MCP 用 `search_memory(topic="<name>")` 直接取 |
 | 新主题和老主题只差一两个字 | 写入时告警「is close to existing "xxx"」，并说明「确属不同主题就保留新主题」，照常写入 |
 
-
-## 图形化审阅（`review --ui`）
-
-积压几十条时逐条敲命令不现实。`omem review --ui` 起一个只绑 `127.0.0.1` 的页面：左边是队列，右边是正文、evidence 和来源会话标题，勾选后点一次 Apply 全部落盘。
-
-```bash
-omem review --ui                  # 提示后按 Enter 打开浏览器
-omem review --ui --no-open        # 只打印链接，自己开
-omem review --ui --topic fm-cmp --timeout 300
-```
-
-**分级落章**：批量勾选的天花板不是「确认」，而是「同意」。
-
-| 你的操作 | 结果 |
-| --- | --- |
-| 勾选，但没展开这条的正文 | `assent`：confidence 保底 0.8 |
-| 勾选，且展开过正文 | `confirm`：confidence 0.9（人工过目） |
-
-「展开过」由服务端记录（`GET /api/detail/<topic>`），前端改不了。这条门槛的目的很直接：置信度决定 `MEMORY-INDEX.md` 的排序，应该为它付出阅读成本。批量全选只能拿到 0.8。
-
-其它细节：
-
-- 终端里的 `Enter` 只是「授权打开浏览器」，提交的唯一入口是页面按钮
-- `Ctrl+C` 任何时刻都是关闭服务、零写入、退出码 0；超时（默认 10 分钟）同样零写入
-- 提交前自动打一次 `snapshot`，保留 7 份
-- 页面打开期间文档可能被 Agent 更新：提交时逐条重校验 status，已归档的跳过而不是整批失败
 
 ## 定时采集
 
