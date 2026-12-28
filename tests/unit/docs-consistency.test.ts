@@ -136,7 +136,7 @@ describe('docs: v0.3 lifecycle, commit and delete semantics match the code', () 
   });
 
   it('ARCHITECTURE no longer claims review --confirm restores a stale entry', () => {
-    // lifecycle.ts 对非 active 的 confirm/assent 直接 skip；状态图曾画了不存在的迁移。
+    // lifecycle.ts 对非 active 的 confirm 直接 skip；状态图曾画了不存在的迁移。
     expect(ARCH).not.toContain('stale --> active: review --confirm');
     expect(ARCH).toContain('不改变 `status`');
     expect(README).toContain('不改变 status');

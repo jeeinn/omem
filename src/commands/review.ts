@@ -73,13 +73,11 @@ async function reviewBody(
   }
 
   if (confirmTopics.length > 0) {
-    // 终端里敲 --confirm 是显式动作。没有「展开详情」的概念，所以不降级为 assent，
-    // 保持 confidence=0.9 的既有语义。
+    // 显式 --confirm = 人工过目（confidence 0.9）。没有 assent / 0.8 降级路径。
     const outcomes = applyReviewDecisions(
       home,
       index,
       confirmTopics.map((topic) => ({ topic, action: 'confirm' as const })),
-      { requireReadForReview: false },
     );
     const ok = outcomes.filter((o) => o.status === 'ok');
     const failed = outcomes.filter((o) => o.status !== 'ok');

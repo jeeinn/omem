@@ -85,7 +85,7 @@
 | 脚本依赖 `omem review` 解析 `Pending N` | **破坏性**：输出不再是队列；应改为 `omem search` / 读 `MEMORY-INDEX.md` / `doctor` |
 | 脚本调用 `omem review --ui` | **破坏性**：旗标移除，UsageError |
 | 本机已开着的 `--ui` 进程 | 升级后不再提供该命令；旧进程与本次无关 |
-| `assent`（未展开正文的 UI 降级确认） | 仅服务 `--ui`；随 UI 删除调用方。`applyAssent` 可删或留作死代码清理，**不得**改成静默提分到 0.8 的新入口 |
+| `assent`（未展开正文的 UI 降级确认） | 仅服务 `--ui`；随 UI 删除调用方。**已删除** `applyAssent` / `ASSENT_CAP` / `ReviewAction='assent'` / `requireReadForReview`，**不得**改成静默提分到 0.8 的新入口 |
 | 文档手册里「Agent 帮你过目队列」流程 | 改为：检索用现有分数；错了再 `--dismiss` / `--stale`；真要盖章再显式 `--confirm` |
 
 升级无需数据迁移、无需 `omem init --force`。唯一用户可见变化是命令面与文档口径。

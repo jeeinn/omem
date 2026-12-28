@@ -24,7 +24,7 @@ import { listEntries } from '../../src/core/store.js';
 import { files } from '../../src/core/paths.js';
 import { commitEntry } from '../../src/core/commit.js';
 import { reconfirm } from '../../src/core/lifecycle.js';
-import { applyAssent, scoreEvidence } from '../../src/process/score.js';
+import { scoreEvidence } from '../../src/process/score.js';
 import { makeHome, cleanupHome, isolateAllCollectors } from './helpers.js';
 
 const FIXTURE_ROOT = join(process.cwd(), 'tests', 'fixtures', 'claude-projects');
@@ -191,7 +191,7 @@ describe('evidence score', () => {
     expect(scored.confidence).toBe(0.65);
   });
 
-  it('assent stops at 0.8 and review --confirm reaches 0.9', () => {
+  it('review --confirm (reconfirm) reaches 0.9; no assent path', () => {
     const config = defaultConfig();
     const saved = commitEntry(home, config, index, { topic: 'test-topic',
       content: '待确认的结论条目内容足够长',
@@ -201,14 +201,12 @@ describe('evidence score', () => {
       confidence: 0.55,
     });
     const id = saved.topic!;
-    applyAssent(home, index, [id]);
-    const mid = listEntries(home)[0].entry.fm;
-    expect(mid.confidence).toBe(0.8);
-    expect(mid.tags).toContain('assent');
+    expect(listEntries(home)[0].entry.fm.confidence).toBe(0.55);
     reconfirm(home, index, id);
     const done = listEntries(home)[0].entry.fm;
     expect(done.confirmations).toBeGreaterThan(0);
     expect(done.confidence).toBe(0.9);
+    expect(done.tags).not.toContain('assent');
   });
 
 

@@ -75,65 +75,18 @@ export function reconfirm(home: string, index: OmemIndex, topic: string): Locate
  * 分开定义是为了避免 core ↔ process 循环依赖。 */
 export const REVIEW_CAP = 0.9;
 
-/** 自动产出上限。与 process/score.ts 的 SCORE_AUTO_CAP 同值同义；分开定义是为了避免 core ↔ process 循环依赖。 */
-export const ASSENT_CAP = 0.8;
-
-/**
- * 对话里的一次「同意」（assent）：分数提底到自动上限（0.8）。
- * omem 看不到聊天记录，不能据此把条目算作人工过目——过目只发生在显式 `omem review --confirm`。
- *
- * confidence 是 max 语义（只升不降）：一条已经是 0.9 的条目，assent 之后仍是 0.9。
- * 被限制的是「自动产出的上限」，不是分数。
- *
- * 曾服务于已删除的 `review --ui` 分级落章（未展开正文 → assent 0.8）。
- * CLI `--confirm` 走 `requireReadForReview: false`，不经过本函数抬到 0.8。
- * 保留供批量决议与既有测试钉住；不得改成静默「自动通过 = 0.8」的新入口。
- *
- * opts.refreshIndex 默认 true；批量调用方传 false，由调用方在整批结束后统一重建一次热层。
- * opts.touchLastConfirmed 默认 false：只有显式人工介入才刷新 last_confirmed。
- */
-export function applyAssent(
-  home: string,
-  index: OmemIndex,
-  topics: string[],
-  opts: { refreshIndex?: boolean; touchLastConfirmed?: boolean } = {},
-): { updated: string[]; missing: string[] } {
-  const refreshIndex = opts.refreshIndex !== false;
-  const touchLastConfirmed = opts.touchLastConfirmed === true;
-  const updated: string[] = [];
-  const missing: string[] = [];
-  for (const topic of topics) {
-    const loc = updateTopic(home, topic, (fm: Frontmatter) => {
-      if (fm.confidence < ASSENT_CAP) fm.confidence = ASSENT_CAP;
-      if (!fm.tags.includes('assent')) fm.tags.push('assent');
-      fm.confirmations += 1;
-      if (touchLastConfirmed) fm.last_confirmed = nowIso();
-    });
-    if (!loc) {
-      missing.push(topic);
-      continue;
-    }
-    index.upsert(loc.entry, loc.path, serializeEntry(loc.entry));
-    updated.push(topic);
-  }
-  if (refreshIndex && updated.length > 0) generateMemoryIndex(home, index);
-  return { updated, missing };
-}
-
-export type ReviewAction = 'confirm' | 'assent' | 'dismiss' | 'stale';
+export type ReviewAction = 'confirm' | 'dismiss' | 'stale';
 
 export interface ReviewDecision {
   /** 身份 = 文件名（D1-B′）。 */
   topic: string;
   action: ReviewAction;
-  /** 仅 confirm 生效：用户在 --ui 页面展开过正文。false/undefined 时降级为 assent。 */
-  read?: boolean;
 }
 
 export interface ReviewOutcome {
   topic: string;
   requested: ReviewAction;
-  /** 实际落地动作；仅 status='ok' 时有意义（confirm 因未读降级为 assent）。 */
+  /** 实际落地动作；仅 status='ok' 时有意义。 */
   applied: ReviewAction | 'skipped';
   /** ok=已写入；skipped=被规则拒绝；missing=找不到条目。 */
   status: 'ok' | 'skipped' | 'missing';
@@ -144,19 +97,15 @@ export interface ReviewOutcome {
 }
 
 export interface ApplyReviewOpts {
-  /** 未读的 confirm 是否降级为 assent。默认 true（历史 UI 语义）；CLI 显式确认传 false。 */
-  requireReadForReview?: boolean;
   /** 末尾是否重建 MEMORY-INDEX。默认 true。 */
   refreshIndex?: boolean;
 }
 
 /**
- * 批量审阅决议（文档 §4.2 分级落章）。
+ * 批量纠正决议：confirm（过目到 0.9）/ dismiss / stale。
  *
- * 与逐条调用单条路径相比只有三点不同：
- * 1. 每条重新校验 status——页面打开期间条目可能已被 Agent 覆盖；
- * 2. assent 按 action 聚合后一次性写入，末尾统一重建一次热层，避免 N 次全量扫描；
- * 3. 不整批回滚——单条失败记 skipped，其余照常，返回顺序与 decisions 一致。
+ * 曾有的 `assent`（未展开正文 → 提底 0.8）只服务已删除的 `review --ui`，已移除。
+ * 与逐条调用相比：每条重新校验 status；不整批回滚；末尾至多重建一次热层。
  */
 export function applyReviewDecisions(
   home: string,
@@ -164,11 +113,10 @@ export function applyReviewDecisions(
   decisions: ReviewDecision[],
   opts: ApplyReviewOpts = {},
 ): ReviewOutcome[] {
-  const requireRead = opts.requireReadForReview !== false;
   const refresh = opts.refreshIndex !== false;
   const outcomes: (ReviewOutcome | null)[] = Array.from({ length: decisions.length }, () => null);
   const seen = new Set<string>();
-  const pending: { at: number; action: 'confirm' | 'assent' }[] = [];
+  const pendingConfirm: number[] = [];
 
   decisions.forEach((d, at) => {
     const skip = (status: ReviewOutcome['status'], reason: string): void => {
@@ -216,49 +164,22 @@ export function applyReviewDecisions(
       return;
     }
 
-    // confirm / assent：只对 active 条目录用。已归档的条目确认无意义，
+    // confirm：只对 active 条目录用。已归档的条目确认无意义，
     // 而且会把 0.9 的置信度写进一个不参与检索的文件。
     if (fm.status !== 'active') {
       return skip('skipped', `status is ${fm.status}`);
     }
-    const degrade = d.action === 'confirm' && requireRead && d.read !== true;
-    pending.push({ at, action: degrade || d.action === 'assent' ? 'assent' : 'confirm' });
+    pendingConfirm.push(at);
   });
 
-  // assent：聚合后一次写入，避免逐条重建热层
-  const assentAt = pending.filter((p) => p.action === 'assent').map((p) => p.at);
-  if (assentAt.length > 0) {
-    const topics = assentAt.map((at) => decisions[at].topic);
-    const res = applyAssent(home, index, topics, { refreshIndex: false, touchLastConfirmed: true });
-    const written = new Set(res.updated);
-    for (const at of assentAt) {
-      const d = decisions[at];
-      if (!written.has(d.topic)) {
-        outcomes[at] = { topic: d.topic, requested: d.action, applied: 'skipped', status: 'missing', reason: 'Entry disappeared' };
-        continue;
-      }
-      const after = findTopicIndexed(home, index, d.topic, { includeArchived: true });
-      outcomes[at] = {
-        topic: d.topic,
-        requested: d.action,
-        applied: 'assent',
-        status: 'ok',
-        confidence: after?.entry.fm.confidence,
-        reviewed: (after?.entry.fm.confirmations ?? 0) > 0,
-      };
-    }
-  }
-
-  // confirm：reconfirm 是单条接口且不重建热层，循环即可
-  for (const p of pending) {
-    if (p.action !== 'confirm') continue;
-    const d = decisions[p.at];
+  for (const at of pendingConfirm) {
+    const d = decisions[at];
     const loc = reconfirm(home, index, d.topic);
     if (!loc) {
-      outcomes[p.at] = { topic: d.topic, requested: d.action, applied: 'skipped', status: 'missing', reason: 'Entry disappeared' };
+      outcomes[at] = { topic: d.topic, requested: d.action, applied: 'skipped', status: 'missing', reason: 'Entry disappeared' };
       continue;
     }
-    outcomes[p.at] = {
+    outcomes[at] = {
       topic: d.topic,
       requested: d.action,
       applied: 'confirm',
