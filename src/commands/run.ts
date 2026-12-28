@@ -60,8 +60,8 @@ export function runSummaryLines(report: RunReport, dryRun: boolean, verbose = fa
     // 按当前水位给一条真能跑的命令：只说「drain the queue」等于让用户自己猜批量大小。
     const batch = Math.max(1, Math.min(10, waitingSessions > 0 ? waitingSessions : topics));
     lines.push(`  omem process --limit ${batch}          distill this batch into living documents`);
-    lines.push('  omem review --pending              list candidates that still have no evidence');
-    lines.push('  omem search "<query>"');
+    lines.push('  omem search "<query>"              low-confidence notes stay searchable (ranked lower)');
+    lines.push('  omem doctor / omem verify          report conflicts and confidence ledger drift');
   } else {
     lines.push('  Nothing is waiting. Run omem sync again after the next session.');
     lines.push('  omem search "<query>"');

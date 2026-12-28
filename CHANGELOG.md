@@ -17,6 +17,7 @@
 
 ### 变更
 
+- **写入即生效，去掉审核待办**：新记忆与未过目记忆不再进入 `omem review` 默认队列，检索照常使用它们。删除 `omem review --ui`（及 `--no-open` / `--port` / `--timeout`）与队列旗标（`--all` / `--pending` / `--source` / `--topic`）；`src/web/` 与 `review-ui` 编排一并移除。顺带删除仅服务 UI 分级落章的 `applyAssent` / `assent` 动作（不再有未读 → 0.8 的路径），并移除归档文档 `docs/archive/omem-review-ui设计方案.md`。`omem review` 保留主动纠正：`--confirm`（显式过目到 0.9）、`--dismiss`、`--stale`、`--gc`、以及 `omem review <topic>` 打开正文。不自动把未过目条目升到 0.9 或 0.8；已有人工确认的 0.9 不回写。异常仍由 `omem doctor` / `omem verify` 报告。决定见 `docs/omem-写入即生效-去掉审核待办.md`。
 - **检索排序改为 idf 加权**：排序从「命中词数 → 置信度 → `last_confirmed`」改为「idf 加权的子串得分（BM25 在 `b = 0` 时的退形式）× 置信度乘子（stale × 0.5）→ 命中词数 → `last_confirmed` → `topic`」。三处可测的行为变化：① 词频进入打分（同一查询词出现 40 次与 1 次的文档不再同分）；② `confidence` 在命中词数不同时也有作用（此前 `hits * 1000` 使它只能做同分 tie-break）；③ `stale` 的实际降权从 3.8% 回到 31%——此前 1000 的偏移把 `×0.5` 吃掉了。命中集合与 `matched` 计数**完全不变**；排序多一个 `topic` 末位键，并列时不再依赖文件系统枚举顺序。`df` 逐查询现算，不新增持久索引、不新增依赖。细节与裁决记录见 `docs/omem-v0.8.0-检索排序改造.md`。
 
 ## [0.7.0] - 2026-12-02

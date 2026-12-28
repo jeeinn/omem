@@ -26,8 +26,9 @@ flowchart TB
     OPROCESS["omem process<br/>可选 API 队列"]
     BACKUP["omem backup<br/>git 备份"]
     INSTALL[omem install / serve]
-    WUI["omem review --ui<br/>本地页面"]
+    REVIEW["omem review<br/>纠正：confirm / dismiss / stale / gc"]
     VERIFY["omem verify<br/>重建 + 账本复算"]
+    DOCTOR["omem doctor<br/>只读体检"]
   end
 
   subgraph collect [采集 只读]
@@ -93,7 +94,6 @@ flowchart TB
 | 采集注册表 | `src/collect/registry.ts` | 采集器 id、config 字段、隔离 env 的唯一真相源 |
 | 加工 | `src/process/` | `omem sync` 只落原文并写 `PROCESS.md`；`omem process`（`runApiProcess`）才调用模型。词表与全文注入来自 `process/topics.ts` 的单一快照；跨项目撞名硬跳过并单独计数 |
 | 存储与索引 | `src/core/` | Markdown 读写、脱敏、置信度、内存派生索引 |
-| 审阅界面 | `src/web/` | `omem review --ui` 的本地页面与 HTTP 服务：只绑 127.0.0.1、一次性 token |
 | 备份 | `src/sync/` | `SyncBackend`；本版只实现 GitBackend |
 | 安装 | `src/install/` | 只改客户端配置里的 omem 段，先备份、原子写 |
 
@@ -208,13 +208,13 @@ stateDiagram-v2
 | 待补会话 / 已锚定 | 0.55 起 | 锚定到 `## user` 原文 |
 | 印证加成 | +0.10 / +0.06 / +0.03…，封顶 +0.25 | **独立来源**数 + 跨项目加成 |
 | 自动上限 | 0.80 | 任何自动产出不得超过 |
-| 人工过目 | 0.90 | 人在 `omem review` 里看过正文之后 |
+| 人工过目 | 0.90 | 人显式执行 `omem review --confirm`（看过正文）之后；写入即生效，不伪造此档 |
 
 五档描述的是**证据支持程度与排序用的分数**，不是「事实正确的概率」；0.90 表示人看过，不表示 90% 的正确率。计分和 `omem verify` 用 `evidence_current`（这次写入的引文）。字段缺席的旧文件仍用 `evidence`。历史链里的旧引文不给当前正文加印证。verify 只报告，不改写。
 
 印证的计数单位是**独立来源**，不是会话文件：两份会话文件如果用户说的话一样（归一化后同指纹），只算一个来源；被引用会话自己的指纹先占位，所以来源的副本也不算印证。否则「同一段话复制 5 份」就能把 0.55 刷到 0.80。
 
-MCP 侧**没有盖章通道**（重构方案 A-5）：`save_memory` 不接受 `confirm_ids`，过目只由人自己在 `omem review` 里做。
+MCP 侧**没有盖章通道**（重构方案 A-5）：`save_memory` 不接受 `confirm_ids`。写入即生效——没有默认审核待办，也没有 `review --ui`；可选的显式过目仍是人自己跑 `omem review --confirm`。低分条目照样可检索，排序靠后；异常由 `omem doctor` / `omem verify` 报告。
 
 ## 活文档与 topic
 
@@ -238,7 +238,7 @@ MCP 侧**没有盖章通道**（重构方案 A-5）：`save_memory` 不接受 `c
 | `confirmations` / `last_confirmed` | 继承（「人看过这个主题」是主题级事实） |
 | 覆盖前 | 先打快照（`snapshots/<日期>/`） |
 
-**可见性**：`MEMORY-INDEX.md` 用 `topic:xxx` 标签、`omem search` 的命中行、`omem review` 的第三列、`omem topics list`。写入前 `PROCESS.md` 会附一份 `## Topics` 词表。
+**可见性**：`MEMORY-INDEX.md` 用 `topic:xxx` 标签、`omem search` 的命中行、`omem topics list`。写入前 `PROCESS.md` 会附一份 `## Topics` 词表。
 
 **两个护栏**（只在 `core/commit.ts` 里，所有写入路径共用，产出**告警**而不是拒绝——拒绝会打断 Agent 写回）：
 

@@ -18,7 +18,7 @@ export const VALUE_FLAGS = new Set([
   'tier', 'since', 'session', 'collectors', 'base', 'model', 'limit',
   'quiet-ms', 'hard-cap-ms',
   // review
-  'confirm', 'dismiss', 'stale', 'port', 'timeout',
+  'confirm', 'dismiss', 'stale',
   // redact
   'id', 'source',
   // skip

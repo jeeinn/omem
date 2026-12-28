@@ -498,7 +498,3 @@ export function verifyQuoteCoverage(home: string, index: OmemIndex): QuoteCovera
   };
 }
 
-// applyAssent 已迁至 core/lifecycle.ts：它是「确认刷新」的一种，与 reconfirm 同属
-// 生命周期语义，放在 process 层会让 lifecycle ↔ score 成环。此处保持导出，
-// 调用方（mcp/tools.ts 与测试）无需改动。
-export { applyAssent } from '../core/lifecycle.js';

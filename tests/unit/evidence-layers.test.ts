@@ -9,8 +9,6 @@ import { newFrontmatter, parseEntry } from '../../src/core/entry.js';
 import { reconfirm } from '../../src/core/lifecycle.js';
 import { driftNotice, scoreEvidence, verifyConfidence } from '../../src/process/score.js';
 import { writeSessionFile } from '../../src/collect/session-store.js';
-import { buildReviewDetail } from '../../src/web/review-data.js';
-import { renderReviewPage } from '../../src/web/review-page.js';
 import { handleTool } from '../../src/mcp/tools.js';
 import type { ToolCtx } from '../../src/mcp/tools.js';
 import { makeHome, cleanupHome } from './helpers.js';
@@ -141,14 +139,8 @@ describe('evidence layers', () => {
     expect(fm.evidence_current).toEqual([QUOTE_B]);
     expect(fm.evidence).toEqual(expect.arrayContaining([QUOTE_A, QUOTE_B]));
     expect(verifyConfidence(home, index).drifts).toEqual([]);
-    const detail = buildReviewDetail(home, findByTopic(home, 'sql-policy')!, new Map());
-    expect(detail.evidence_current).toEqual([QUOTE_B]);
     // 补分把当前层换成这次的引文，回执必须点名这个字段，而不是只列 confidence/evidence。
     expect(rescoreNotice(again.rescored!)).toContain('evidence_current');
-    const page = renderReviewPage({ token: 't', items: [], timeoutMs: 1 });
-    expect(page).toContain('Current evidence');
-    expect(page).toContain('None on this version');
-    expect(page).toContain('Historical evidence');
   });
 
   // 兼容边界：只有 commitEntry 的内容写入会切换契约。审阅、冷却、归档这类
@@ -172,7 +164,7 @@ describe('evidence layers', () => {
     expect(fm.evidence).toContain(QUOTE_A);
   });
 
-  it('审阅 detail 区分字段缺席与空数组，历史链始终单独给出', () => {
+  it('frontmatter 区分字段缺席与空数组，历史链始终单独给出', () => {
     writeEntry(home, {
       fm: newFrontmatter({
         topic: 'legacy-detail', type: 'fact', domain: 'coding', source: 'agent',
@@ -186,13 +178,13 @@ describe('evidence layers', () => {
     });
     index.catchUp();
 
-    const oldDetail = buildReviewDetail(home, findByTopic(home, 'legacy-detail')!, new Map());
-    expect(oldDetail.evidence_current).toBeUndefined();
-    expect(oldDetail.evidence).toContain(QUOTE_A);
+    const oldFm = findByTopic(home, 'legacy-detail')!.entry.fm;
+    expect(oldFm.evidence_current).toBeUndefined();
+    expect(oldFm.evidence).toContain(QUOTE_A);
 
-    const newDetail = buildReviewDetail(home, findByTopic(home, 'current-empty')!, new Map());
-    expect(newDetail.evidence_current).toEqual([]);
-    expect(newDetail.evidence).toEqual([]);
+    const newFm = findByTopic(home, 'current-empty')!.entry.fm;
+    expect(newFm.evidence_current).toEqual([]);
+    expect(newFm.evidence).toEqual([]);
   });
 
   it('search_memory 只在字段在场时回传 evidence_current', async () => {

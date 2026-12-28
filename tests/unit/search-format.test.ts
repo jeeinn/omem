@@ -46,6 +46,7 @@ describe('formatNoHits: zero-hit tip follows the relaxed search contract', () =>
       const text = formatNoHits({ query: 'x' }, { cli }).join('\n');
       expect(text).not.toContain('--setup');
       expect(text).not.toContain('review --ui');
+      expect(text).not.toContain('omem review --pending');
     }
   });
 

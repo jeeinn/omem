@@ -114,9 +114,11 @@ describe('docs: the quick start is a zero-model five-minute hit path', () => {
     expect(commands).toEqual(['init', 'install', 'sync', 'add', 'search']);
   });
 
-  it('keeps review --ui out of the first-hit path', () => {
+  it('does not advertise review --ui as a live entry point', () => {
     expect(firstBlock).not.toContain('review --ui');
-    expect(quickStart).toContain('review --ui');
+    expect(quickStart).not.toMatch(/omem review --ui/);
+    expect(README).not.toMatch(/^\| `omem review --ui`/m);
+    expect(README).not.toContain('## 图形化审阅');
   });
 
   it('states that sync alone does not produce living documents', () => {
@@ -134,7 +136,7 @@ describe('docs: v0.3 lifecycle, commit and delete semantics match the code', () 
   });
 
   it('ARCHITECTURE no longer claims review --confirm restores a stale entry', () => {
-    // lifecycle.ts 对非 active 的 confirm/assent 直接 skip；状态图曾画了不存在的迁移。
+    // lifecycle.ts 对非 active 的 confirm 直接 skip；状态图曾画了不存在的迁移。
     expect(ARCH).not.toContain('stale --> active: review --confirm');
     expect(ARCH).toContain('不改变 `status`');
     expect(README).toContain('不改变 status');
