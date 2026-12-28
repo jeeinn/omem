@@ -15,10 +15,25 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+### 新增
+
+- **冷启动引导**：`omem sync` 结束时的 Next 段会列出本批 `## user` 原文里可逐字命中的建议查询。检索零命中时，CLI 与 MCP 会给出三个出口：查会话原文、`omem add` / `save_memory` 当场记住、或 `omem process` 蒸馏。`omem process --setup` 只打印可选模型配置向导，不写 `config.toml`，也不跑加工。`PROCESS.md` 头部补了一句：sync 只采原文，没蒸馏的会话不会出现在活文档检索里。
+- **论文对照的离线评测**：新增 `npm run eval:paper-memory` 与 `npm run eval:longmemeval`。前者把 LongMemEval、LoCoMo、MemoryBank、MADial-Bench 和 BM25 综述里的评测想法，对照 omem 现有的 Markdown / Git 检索；后者用 LongMemEval cleaned 的 23 条分层子集测会话级 Recall@5。两者都不调用付费模型 API，也不是官方榜单成绩。说明见 `docs/evaluation-memory-papers.md` 和 README 的「权威测试说明」。
+
 ### 变更
 
 - **写入即生效，去掉审核待办**：新记忆与未过目记忆不再进入 `omem review` 默认队列，检索照常使用它们。删除 `omem review --ui`（及 `--no-open` / `--port` / `--timeout`）与队列旗标（`--all` / `--pending` / `--source` / `--topic`）；`src/web/` 与 `review-ui` 编排一并移除。顺带删除仅服务 UI 分级落章的 `applyAssent` / `assent` 动作（不再有未读 → 0.8 的路径），并移除归档文档 `docs/archive/omem-review-ui设计方案.md`。`omem review` 保留主动纠正：`--confirm`（显式过目到 0.9）、`--dismiss`、`--stale`、`--gc`、以及 `omem review <topic>` 打开正文。不自动把未过目条目升到 0.9 或 0.8；已有人工确认的 0.9 不回写。异常仍由 `omem doctor` / `omem verify` 报告。决定见 `docs/omem-写入即生效-去掉审核待办.md`。
 - **检索排序改为 idf 加权**：排序从「命中词数 → 置信度 → `last_confirmed`」改为「idf 加权的子串得分（BM25 在 `b = 0` 时的退形式）× 置信度乘子（stale × 0.5）→ 命中词数 → `last_confirmed` → `topic`」。三处可测的行为变化：① 词频进入打分（同一查询词出现 40 次与 1 次的文档不再同分）；② `confidence` 在命中词数不同时也有作用（此前 `hits * 1000` 使它只能做同分 tie-break）；③ `stale` 的实际降权从 3.8% 回到 31%——此前 1000 的偏移把 `×0.5` 吃掉了。命中集合与 `matched` 计数**完全不变**；排序多一个 `topic` 末位键，并列时不再依赖文件系统枚举顺序。`df` 逐查询现算，不新增持久索引、不新增依赖。细节与裁决记录见 `docs/omem-v0.8.0-检索排序改造.md`。
+- **英文 OR 回退忽略虚词**：多词查询在全部词都匹配失败后，会退回到任一词匹配。英文回退现在丢掉 `use`、`the` 这类虚词，避免 `never use ORM` 因为 `use` 召回弱相关记忆。中文回退没有改。
+- **冷却条目标注**：`stale` 条目仍进入默认检索，并继续按 `stale_weight` 降权。展示文案从 `not reviewed (cooled)` 改为 `cooled (older note, lower search weight)`。`--all`、`--as-of` 和 `review` 仍能查看历史。
+- **空目录不算已初始化**：`OMEM_HOME` 目录存在但没有 `config.toml` 时，不再静默当成空库，而是提示先运行 `omem init`。
+
+### 修复
+
+- **建议短语去掉噪声**：sync 的建议查询会过滤独立的命令行开关、纯数字和年份、UUID、脱敏残留（如 `REDACTED`、`sk-ant-`）。频次并列时优先含中文的短语，再比长度，避免短英文碎片挤掉有用的中文。
+- **clone 后的备份身份**：`omem init --clone` 得到的数据仓如果没有仓库级 `user.name` / `user.email`，并且本机也没有全局 git 身份，自动保存提交会因 `Author identity unknown` 失败，拉取随后退化，冲突列表变成空的。现在 pull / push 只在缺失时写入仓库级 `user.name=omem`、`user.email=omem@localhost`，不覆盖已有身份，也不改全局配置。
 
 ## [0.7.0] - 2026-12-02
 
@@ -215,7 +230,8 @@ npm `latest` 此前停在 `0.1.0-beta.8`；`v0.2.0-beta.1` 只存在于 git tag�
 
 > 更早的 `0.1.0-beta.3` – `0.1.0-beta.7` 为快速迭代期，未留档逐版发布说明；变更明细见对应 git tag。
 
-[Unreleased]: https://github.com/jeeinn/omem/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/jeeinn/omem/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/jeeinn/omem/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/jeeinn/omem/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jeeinn/omem/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jeeinn/omem/compare/v0.4.0...v0.5.0

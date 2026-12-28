@@ -17,9 +17,9 @@ omem 是本地的个人 AI 记忆层：一条记忆一个 Markdown 文件，没�
 
 ## 状态
 
-当前版本 `0.7.0`（`npm install -g @jeeinn/omem`）。`omem sync` 只采集；可选的 API 加工走 `omem process`。
+当前版本 `0.8.0`（`npm install -g @jeeinn/omem`）。`omem sync` 只采集；可选的 API 加工走 `omem process`。
 
-> 升级提示：`0.7.0` 汇总四个合并进来的改动，**有几处行为变化**：`save_memory` 不再吸收会话（`session_id` / `evidence` 会被忽略，改用 `omem process`）；`PROCESS.md` 里 `api_state: ok` 的会话不再算待办；`MEMORY-INDEX.md` 去掉时间戳、时效列改绝对日期（升级后首轮会整篇改写一次）；跨项目撞名的结论会被跳过并单独计数。升级前请读 [CHANGELOG.md](./CHANGELOG.md) 的 `[0.7.0]` 一节。
+> 升级提示：`0.8.0` 相对 `0.7.0` **有几处行为变化**：默认排序改为 idf 加权（BM25，`b = 0`）再乘置信度，命中集合不变，但结果顺序可能和 `0.7.0` 不同；多词查询在全部词都匹配失败后的英文 OR 回退会忽略 `use`、`the` 这类虚词；冷却条目仍会出现在默认检索里，标注改为 `cooled (older note, lower search weight)`。只有目录、没有 `config.toml` 的 `OMEM_HOME` 不再被当成已初始化。写入即生效：`omem review` 不再列出待办队列，`review --ui` 以及 `--pending` 等队列参数已删除；脚本若解析 `Pending N` 或调用 `review --ui` 需要改掉。升级前请读 [CHANGELOG.md](./CHANGELOG.md) 的 `[0.8.0]` 一节。
 
 从 v0.1 升上来时，用 `omem init --force` 重建数据仓。`--force` 会先自动打一份快照，再重建 git 仓。npm 上此前的 `latest` 是 `0.1.0-beta.8`；`0.2.0-beta.1` 只打过 git tag。
 
@@ -277,6 +277,33 @@ npm run smoke
 
 行为以源码为准；对外说明见 [`docs/README.md`](./docs/README.md)。已落地的计划在 `docs/archive/`，仅作背景。
 
+## 权威测试说明
+
+除 `npm test` 和 `npm run smoke` 外，仓库里有一套对照已发表的长期记忆与检索文献的离线评测。详细出处、能力对照和边界见 [`docs/evaluation-memory-papers.md`](./docs/evaluation-memory-papers.md)。这套评测不宣称官方榜单成绩，也不调用付费模型 API。
+
+对照的文献：
+
+- LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory（Wu 等，2024，[arXiv:2410.10813](https://arxiv.org/abs/2410.10813)）
+- Evaluating Very Long-Term Conversational Memory of LLM Agents（LoCoMo，Maharana 等，2024，[arXiv:2402.17753](https://arxiv.org/abs/2402.17753)）
+- MemoryBank: Enhancing Large Language Models with Long-Term Memory（Zhong 等，2023，[arXiv:2305.10250](https://arxiv.org/abs/2305.10250)）
+- MADial-Bench: Towards Real-world Evaluation of Memory-Augmented Dialogue Generation（He 等，2024，[arXiv:2409.15240](https://arxiv.org/abs/2409.15240)）
+- The Probabilistic Relevance Framework: BM25 and Beyond（Robertson、Zaragoza，2009，DOI [10.1561/1500000019](https://doi.org/10.1561/1500000019)）
+
+测什么：
+
+- **真实集（主）**：[LongMemEval cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) 的分层子集，共 23 条。其中弃权 5 条，知识更新、多会话、单会话助手、单会话偏好、单会话用户、时间推理各 3 条。每个 haystack session 写成隔离 `OMEM_HOME` 里的活文档，再用基准问题检索，看 top-5 是否命中 `answer_session_ids` 对应的会话。这是会话级 Recall@5，不是官方的 LLM judge 答题准确率。弃权题只作诊断：haystack 里仍有相关会话，而 omem 没有 LLM judge。
+- **合成集（补充）**：写入与读回、单跳、多跳检索、知识更新、`search --as-of`、弃权、`stale` 降权、置信度排序，以及这一小套合成查询上的本地 Recall@k。映射表必须保留 `partial` / `out_of_scope`，避免把论文想法写成已经跑过的官方基准。
+
+怎么跑：
+
+```bash
+npm run eval:longmemeval
+npm run eval:paper-memory
+npm test
+npm run smoke
+```
+
+怎么读结果：通过只说明 omem 的 Markdown / Git 检索契约在这些夹具上成立。通过不等于通过 LongMemEval、LoCoMo、MemoryBank 或 MADial-Bench 的官方评测，也不等于具备 embedding RAG。向量检索、Ebbinghaus 遗忘曲线和生成式问答打分不在这套评测范围内。
 ## 安全
 
 - 写入前按通用形态脱敏：API key、token、JWT、PEM、口令。身份证、手机号、薪资这类内容不会自动过滤
